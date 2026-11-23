@@ -1,9 +1,10 @@
 import { NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
+import { latestProjectVersionJoin } from '@/lib/latest-project-version'
 import { db } from '@/lib/db'
 import { videoProjects, projectData } from '@/lib/schema'
-import { eq, desc, sql } from 'drizzle-orm'
+import { eq, and, sql } from 'drizzle-orm'
 import { nanoid } from 'nanoid'
 
 // GET: 获取项目列表
@@ -31,7 +32,7 @@ export async function GET(request: Request) {
     const totalResult = await db
       .select({ count: videoProjects.id })
       .from(videoProjects)
-      .where(conditions[0])
+      .where(and(...conditions))
 
     const total = totalResult.length
 
@@ -53,9 +54,9 @@ export async function GET(request: Request) {
       .from(videoProjects)
       .leftJoin(
         projectData,
-        sql`${projectData.projectId} = ${videoProjects.id} AND ${projectData.isActive} = true`
+        latestProjectVersionJoin
       )
-      .where(conditions[0])
+      .where(and(...conditions))
       .orderBy(sql`COALESCE(NULLIF(${videoProjects.updatedAt}, ${videoProjects.createdAt}), ${videoProjects.createdAt}) DESC`)
       .limit(limit)
       .offset(offset)

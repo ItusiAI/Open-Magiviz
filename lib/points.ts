@@ -6,7 +6,7 @@ import { nanoid } from 'nanoid'
 
 // 积分配置 - 可以在这里修改各种奖励积分
 export const POINTS_CONFIG = {
-  REGISTER_BONUS: 10, // 注册赠送积分
+  REGISTER_BONUS: 0, // 注册赠送积分（已关闭）
   DAILY_LOGIN_BONUS: 10, // 每日登录奖励
   REFERRAL_BONUS: 200, // 推荐用户奖励
 } as const

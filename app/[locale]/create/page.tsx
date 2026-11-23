@@ -7,7 +7,7 @@ import { useSession } from "next-auth/react"
 import { Navbar } from "@/components/navbar"
 import { Footer } from "@/components/footer"
 import { PageBackground } from "@/components/page-background"
-import { AIFunction } from "@/components/operate"
+import { WorkflowRoot } from "@/components/workflow/workflow-root"
 import { Sidebar } from "@/components/sidebar"
 import { SignInDialog } from "@/components/auth/signin-dialog"
 import { Loader2 } from "lucide-react"
@@ -54,8 +54,8 @@ function CreatePageContent() {
           <div className="container mx-auto px-4 py-8 md:py-16">
             <div className="flex items-center justify-center min-h-[60vh]">
               <div className="w-full max-w-full">
-                {/* 传递 projectId 和 versionId 给 AIFunction 用于恢复指定版本的项目 */}
-                <AIFunction resumeProjectId={projectId} resumeVersionId={versionId} />
+                {/* 传递 projectId 和 versionId 给工作流用于恢复指定版本的项目 */}
+                <WorkflowRoot resumeProjectId={projectId} resumeVersionId={versionId} />
               </div>
             </div>
           </div>

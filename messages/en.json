@@ -1791,6 +1791,7 @@
     "noValidVideos": "No valid videos to generate",
     "videoComposeSkipped": "Skipped final video synthesis",
     "noValidSceneVideosSkipFinal": "No valid scene videos available to compose final video. Please successfully generate at least one scene video first",
+    "sceneMissingForCompose": "Scene {index} has no completed video. Regenerate that scene before composing.",
     "videoComposeFailed": "Video generation failed",
     "unknown": "Unknown",
     "scriptGenerationFailed": "Script generation failed",

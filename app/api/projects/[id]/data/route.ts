@@ -1,10 +1,11 @@
 import { NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
+import { resolveVersionAssetUrls } from '@/lib/version-asset-urls'
 import { db } from '@/lib/db'
 import { videoProjects, projectData } from '@/lib/schema'
-import { eq, desc, sql } from 'drizzle-orm'
-import { nanoid } from 'nanoid'
+import { and, eq, desc } from 'drizzle-orm'
+import { createNewVersion } from '@/lib/versionMapper'
 import {
   triggerCharacterImageMigration,
   triggerStoryboardImageMigration,
@@ -41,22 +42,15 @@ export async function GET(
     const { searchParams } = new URL(request.url)
     const version = searchParams.get('version')
 
-    if (version) {
-      const [result] = await db
-        .select()
-        .from(projectData)
-        .where(sql`${projectData.projectId} = ${id} AND ${projectData.version} = ${version}::integer`)
-        .limit(1)
-      return NextResponse.json({ success: true, data: result || null })
-    } else {
-      const [result] = await db
-        .select()
-        .from(projectData)
-        .where(eq(projectData.projectId, id))
-        .orderBy(desc(projectData.version))
-        .limit(1)
-      return NextResponse.json({ success: true, data: result || null })
+    const number = version == null ? undefined : Number(version)
+    if (number !== undefined && (!Number.isSafeInteger(number) || number < 1 || number > 2147483647)) {
+      return NextResponse.json({ error: 'Invalid version number' }, { status: 400 })
     }
+    const [result] = await db.select().from(projectData)
+      .where(and(eq(projectData.projectId, id), number === undefined ? undefined : eq(projectData.version, number)))
+      .orderBy(desc(projectData.version), desc(projectData.createdAt), desc(projectData.id))
+      .limit(1)
+    return NextResponse.json({ success: true, data: result ? (await resolveVersionAssetUrls([result]))[0] : null })
   } catch (error) {
     console.error('获取项目数据失败:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
@@ -131,44 +125,14 @@ export async function PUT(
     const shouldCreateNewVersion = !latestData || isNewVersion === true
 
     if (shouldCreateNewVersion) {
-      // 创建新版本
-      const newVersionNumber = latestData ? latestData.version + 1 : 1
-      console.log('[PUT /api/projects/[id]/data] 创建新版本', {
-        previousVersion: latestData?.version,
-        newVersion: newVersionNumber,
-        _step,
-        reason: !latestData ? 'new_project' : 'isNewVersion',
+      const saved = await createNewVersion(id, latestData?.id, null, undefined, {
+        scriptTitle, scriptDescription, scriptScenes: scriptScenes === undefined ? undefined : safeJsonCopy(scriptScenes),
+        characterData: characterData === undefined ? undefined : safeJsonCopy(characterData),
+        storyboardData: storyboardData === undefined ? undefined : safeJsonCopy(storyboardData),
+        sceneVideoData: sceneVideoData === undefined ? undefined : safeJsonCopy(sceneVideoData),
+        finalVideoUrl, finalVideoThumbnail, finalVideoDuration, finalVideoSize,
       })
-
-      const [insertedData] = await db
-        .insert(projectData)
-        .values({
-          id: nanoid(),
-          projectId: id,
-          version: newVersionNumber,
-          scriptTitle: scriptTitle !== undefined ? scriptTitle : (latestData?.scriptTitle || null),
-          scriptDescription: scriptDescription !== undefined ? scriptDescription : (latestData?.scriptDescription || null),
-          scriptScenes: scriptScenes !== undefined ? safeJsonCopy(scriptScenes) : safeJsonCopy(latestData?.scriptScenes),
-          characterData: characterData !== undefined ? safeJsonCopy(characterData) : safeJsonCopy(latestData?.characterData),
-          storyboardData: storyboardData !== undefined ? safeJsonCopy(storyboardData) : safeJsonCopy(latestData?.storyboardData),
-          sceneVideoData: sceneVideoData !== undefined ? safeJsonCopy(sceneVideoData) : safeJsonCopy(latestData?.sceneVideoData),
-          finalVideoUrl: finalVideoUrl !== undefined ? finalVideoUrl : (latestData?.finalVideoUrl || null),
-          finalVideoThumbnail: finalVideoThumbnail !== undefined ? finalVideoThumbnail : (latestData?.finalVideoThumbnail || null),
-          finalVideoDuration: finalVideoDuration !== undefined ? finalVideoDuration : (latestData?.finalVideoDuration || null),
-          finalVideoSize: finalVideoSize !== undefined ? finalVideoSize : (latestData?.finalVideoSize || null),
-          migrationStatus: 'pending',
-          isActive: true,
-          createdAt: new Date(),
-          updatedAt: new Date(),
-        })
-        .returning()
-
-      if (latestData) {
-        await db
-          .update(projectData)
-          .set({ isActive: false })
-          .where(sql`${projectData.projectId} = ${id} AND ${projectData.id} != ${insertedData.id}`)
-      }
+      const [insertedData] = await db.select().from(projectData).where(eq(projectData.id, saved.newVersionId))
 
       triggerMigrations(id, insertedData.id, _step, characterData, storyboardData, sceneVideoData, finalVideoUrl, finalVideoThumbnail)
       await updateProjectStep(id, finalVideoUrl, sceneVideoData, storyboardData, characterData, scriptTitle)
@@ -188,16 +152,16 @@ export async function PUT(
     const [updatedData] = await db
       .update(projectData)
       .set({
-        scriptTitle: scriptTitle !== undefined ? scriptTitle : latestData.scriptTitle,
-        scriptDescription: scriptDescription !== undefined ? scriptDescription : latestData.scriptDescription,
-        scriptScenes: scriptScenes !== undefined ? safeJsonCopy(scriptScenes) : latestData.scriptScenes,
-        characterData: characterData !== undefined ? safeJsonCopy(characterData) : latestData.characterData,
-        storyboardData: storyboardData !== undefined ? safeJsonCopy(storyboardData) : latestData.storyboardData,
-        sceneVideoData: sceneVideoData !== undefined ? safeJsonCopy(sceneVideoData) : latestData.sceneVideoData,
-        finalVideoUrl: finalVideoUrl !== undefined ? finalVideoUrl : latestData.finalVideoUrl,
-        finalVideoThumbnail: finalVideoThumbnail !== undefined ? finalVideoThumbnail : latestData.finalVideoThumbnail,
-        finalVideoDuration: finalVideoDuration !== undefined ? finalVideoDuration : latestData.finalVideoDuration,
-        finalVideoSize: finalVideoSize !== undefined ? finalVideoSize : latestData.finalVideoSize,
+        scriptTitle,
+        scriptDescription,
+        scriptScenes: scriptScenes === undefined ? undefined : safeJsonCopy(scriptScenes),
+        characterData: characterData === undefined ? undefined : safeJsonCopy(characterData),
+        storyboardData: storyboardData === undefined ? undefined : safeJsonCopy(storyboardData),
+        sceneVideoData: sceneVideoData === undefined ? undefined : safeJsonCopy(sceneVideoData),
+        finalVideoUrl,
+        finalVideoThumbnail,
+        finalVideoDuration,
+        finalVideoSize,
         updatedAt: new Date(),
       })
       .where(eq(projectData.id, latestData.id))

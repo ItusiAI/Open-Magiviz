@@ -1,9 +1,11 @@
 import { NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
+import { resolveVersionAssetUrls } from '@/lib/version-asset-urls'
+import { latestProjectVersionJoin } from '@/lib/latest-project-version'
 import { db } from '@/lib/db'
 import { videoProjects, projectData, userAssets } from '@/lib/schema'
-import { eq, sql, desc } from 'drizzle-orm'
+import { eq, desc } from 'drizzle-orm'
 
 // GET: 获取用户所有素材（主角、分镜图、剧情视频）
 export async function GET(request: Request) {
@@ -34,19 +36,19 @@ export async function GET(request: Request) {
       .from(videoProjects)
       .leftJoin(
         projectData,
-        sql`${projectData.projectId} = ${videoProjects.id} AND ${projectData.isActive} = true`
+        latestProjectVersionJoin
       )
       .where(eq(videoProjects.userId, session.user.id))
 
     // 收集所有素材
     const allItems: any[] = []
 
-    for (const row of rawData) {
+    for (const row of await resolveVersionAssetUrls(rawData)) {
       // 提取主角
       if (type === 'all' || type === 'characters') {
         if (row.characterData && Array.isArray(row.characterData)) {
           for (const char of row.characterData) {
-            if (char.imageUrl || char.prompt) {
+            if (char?.imageUrl || char?.prompt) {
               // 搜索匹配
               if (search) {
                 const searchLower = search.toLowerCase()
@@ -78,7 +80,7 @@ export async function GET(request: Request) {
         if (row.storyboardData && Array.isArray(row.storyboardData)) {
           for (let i = 0; i < row.storyboardData.length; i++) {
             const board = row.storyboardData[i]
-            if (board.imageUrl || board.prompt) {
+            if (board?.imageUrl || board?.prompt) {
               // 搜索匹配
               if (search) {
                 const searchLower = search.toLowerCase()
@@ -113,7 +115,7 @@ export async function GET(request: Request) {
         if (row.sceneVideoData && Array.isArray(row.sceneVideoData)) {
           for (let i = 0; i < row.sceneVideoData.length; i++) {
             const video = row.sceneVideoData[i]
-            if (video.videoUrl || video.url) {
+            if (video?.videoUrl || video?.url) {
               // 搜索匹配
               if (search) {
                 const searchLower = search.toLowerCase()

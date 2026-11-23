@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from "next/server"
 import { getServerSession } from 'next-auth/next'
 import { authOptions } from '@/lib/auth'
-import { getUserPoints, deductPoints, PointsAction } from '@/lib/points'
+import { getUserPoints } from '@/lib/points'
+import { saveGeneratedImage } from '@/lib/image-generation-result'
 import { db } from '@/lib/db'
 import { aiGenerationTasks } from '@/lib/schema'
 import { v4 as uuidv4 } from 'uuid'
-import { eq } from 'drizzle-orm'
 
 /**
  * POST /api/ai/generate-character-image
@@ -137,7 +137,7 @@ async function generateSingleCharacter(
       console.log('[generate-character-image] 任务映射已存储:', { taskId, userId, versionId, versionGroupId })
     } catch (error) {
       console.error('[generate-character-image] 存储任务映射失败:', error)
-      // 不阻止任务继续，因为积分扣除会在 webhook 回调时处理
+      throw error
     }
   }
 
@@ -198,32 +198,7 @@ async function generateSingleCharacter(
     return { success: false, error: "No images generated" }
   }
 
-  // 轮询模式：任务已完成，立即扣除积分
-  if (userId) {
-    try {
-      // 更新任务状态为成功
-      await db.update(aiGenerationTasks)
-        .set({ 
-          status: 'success',
-          pointsDeducted: true,
-          updatedAt: new Date()
-        })
-        .where(eq(aiGenerationTasks.taskId, taskId))
-
-      // 扣除积分
-      await deductPoints(
-        userId,
-        1,
-        undefined,
-        PointsAction.GENERATE_CHARACTER
-      )
-      console.log(`[generate-character-image] 轮询模式：用户 ${userId} 成功生成主角，扣除1积分`)
-    } catch (deductError) {
-      console.error('[generate-character-image] 轮询模式扣除积分失败:', deductError)
-      // 即使扣除积分失败，也返回成功结果
-    }
-  }
-
+  if (userId) await saveGeneratedImage(taskId, images[0].url)
   return { success: true, images, requestId: taskId }
 }
 

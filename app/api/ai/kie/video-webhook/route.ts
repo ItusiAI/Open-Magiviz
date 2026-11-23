@@ -1,15 +1,8 @@
 import { NextRequest, NextResponse } from "next/server"
 import crypto from "crypto"
-import { v4 as uuidv4 } from 'uuid'
-
-// 导入 Pusher 工具
-import { pusherServer, notifyVideoSuccess, notifyTaskFail } from '@/lib/pusher'
-import { db } from '@/lib/db'
-import { aiGenerationTasks, projectData, videoProjects } from '@/lib/schema'
-import { deductPoints, PointsAction } from '@/lib/points'
-import { eq, desc, sql } from 'drizzle-orm'
-import { triggerSceneVideoMigration } from '@/trigger/migrate-assets'
-import { resolveTargetVersion, getActiveVersionIdForFail } from '@/lib/versionMapper'
+import { notifyVideoSuccess } from '@/lib/pusher'
+import { failGenerationTask } from '@/lib/generation-callback'
+import { saveSceneVideo } from '@/lib/video-generation-result'
 
 // Webhook HMAC Key - 通用视频回调
 const WEBHOOK_HMAC_KEY = process.env.KIE_WEBHOOK_HMAC_KEY!
@@ -176,16 +169,16 @@ export async function POST(request: NextRequest) {
     })
 
     if (code === 200) {
-      return handleSuccessCallback(taskId, data, startTime)
+      return await handleSuccessCallback(taskId, data, startTime)
     } else if (code === 400) {
-      return handleFailCallback(taskId, msg || '客户端错误', 'CLIENT_ERROR', startTime)
+      return await handleFailCallback(taskId, msg || '客户端错误', 'CLIENT_ERROR', startTime)
     } else if (code === 422) {
       // 托底失败 (Veo)
-      return handleFailCallback(taskId, msg || '托底失败', 'FALLBACK_FAILED', startTime)
+      return await handleFailCallback(taskId, msg || '托底失败', 'FALLBACK_FAILED', startTime)
     } else if (code === 500) {
-      return handleFailCallback(taskId, msg || '内部错误', 'INTERNAL_ERROR', startTime)
+      return await handleFailCallback(taskId, msg || '内部错误', 'INTERNAL_ERROR', startTime)
     } else if (code === 501) {
-      return handleFailCallback(taskId, msg || '视频生成失败', 'GENERATION_FAILED', startTime)
+      return await handleFailCallback(taskId, msg || '视频生成失败', 'GENERATION_FAILED', startTime)
     }
 
     console.warn('[Video Webhook] 未知状态码:', code)
@@ -193,7 +186,7 @@ export async function POST(request: NextRequest) {
 
   } catch (error) {
     console.error('[Video Webhook] 处理错误:', error)
-    return NextResponse.json({ status: 'received' }, { status: 200 })
+    return NextResponse.json({ error: 'Failed to save generation result' }, { status: 500 })
   }
 }
 
@@ -254,121 +247,11 @@ async function handleSuccessCallback(taskId: string, data: any, startTime: numbe
     console.log('[Video Webhook] 视频地址示例:', resultUrls[0])
   }
 
-  // 查询任务映射（扣除积分 + 获取 projectId/itemId 用于写入 projectData）
-  let taskProjectId: string | undefined
-  let taskItemId: string | undefined
-  let taskVersionId: string | undefined
-  let taskVersionGroupId: string | undefined
-  try {
-    const taskRecord = await db
-      .select()
-      .from(aiGenerationTasks)
-      .where(eq(aiGenerationTasks.taskId, taskId))
-      .limit(1)
-
-    if (taskRecord.length === 0) {
-      console.warn(`[Video Webhook] 未找到任务映射记录: ${taskId}`)
-    } else {
-      const task = taskRecord[0]
-      taskProjectId = task.projectId || undefined
-      taskItemId = task.itemId || undefined
-      taskVersionId = task.versionId || undefined
-      taskVersionGroupId = task.versionGroupId || undefined
-
-      // 扣除积分（仅首次）
-      if (!task.pointsDeducted) {
-        await deductPoints(task.userId, task.pointsAmount, undefined, PointsAction.GENERATE_STORY_VIDEO)
-        await db.update(aiGenerationTasks)
-          .set({ pointsDeducted: true, status: 'success', updatedAt: new Date() })
-          .where(eq(aiGenerationTasks.taskId, taskId))
-        console.log(`[Video Webhook] 用户 ${task.userId} 成功生成视频，扣除 ${task.pointsAmount} 积分`)
-      }
-    }
-  } catch (pointsError) {
-    console.error('[Video Webhook] 扣除积分失败:', pointsError)
+  if (typeof videoUrl !== 'string' || !videoUrl.trim()) {
+    await failGenerationTask(taskId, '生成结果缺少视频地址')
+    return NextResponse.json({ error: 'Empty video URL' }, { status: 400 })
   }
-
-  // 确定目标版本（支持重新生成创建新版本）
-  // video-webhook 处理剧情视频生成，currentStep 为 scene_video
-  let targetVersionId: string
-  let newVersion: number
-  if (taskProjectId) {
-    try {
-      const resolved = await resolveTargetVersion(taskProjectId, taskVersionGroupId, taskVersionId, 'scene_video')
-      targetVersionId = resolved.targetVersionId
-      newVersion = resolved.newVersion
-      console.log(`[Video Webhook] 确定目标版本: ${targetVersionId} (v${newVersion}), isNew=${resolved.isNewVersion}`)
-    } catch (error) {
-      console.error('[Video Webhook] 确定目标版本失败:', error)
-      return NextResponse.json({ error: 'Failed to resolve version' }, { status: 500 })
-    }
-  } else {
-    // 没有 projectId，使用 taskVersionId 或最新版本
-    if (taskVersionId) {
-      targetVersionId = taskVersionId
-      const [record] = await db.select().from(projectData).where(eq(projectData.id, taskVersionId)).limit(1)
-      newVersion = record?.version ?? 1
-    } else {
-      return NextResponse.json({ error: 'Missing projectId and versionId' }, { status: 400 })
-    }
-  }
-
-  // 写入 projectData.sceneVideoData（通过 targetVersionId 精确定位版本）
-  let newRecordIdForMigration: string | undefined
-  let sceneVideosForMigration: any[] | undefined
-  const sceneIndex = taskItemId ? parseInt(taskItemId, 10) : NaN
-  if (taskProjectId && !isNaN(sceneIndex)) {
-    try {
-      const [targetRecord] = await db
-        .select()
-        .from(projectData)
-        .where(eq(projectData.id, targetVersionId))
-        .limit(1)
-
-      if (targetRecord) {
-        const safeJsonCopy = (value: any): any => {
-          if (value === null || value === undefined) return null
-          if (typeof value === 'string') {
-            try { return JSON.parse(value) } catch { return null }
-          }
-          return JSON.parse(JSON.stringify(value))
-        }
-
-        const sceneVideos: any[] = safeJsonCopy(targetRecord.sceneVideoData) || []
-        // 确保数组预分配到 sceneIndex 位置，避免索引越界
-        while (sceneVideos.length <= sceneIndex) {
-          sceneVideos.push({})
-        }
-        // 从 scriptScenes 中获取 sceneId
-        const scriptScenes = safeJsonCopy(targetRecord.scriptScenes) || []
-        const scene = scriptScenes[sceneIndex] || {}
-        const sceneId = scene.id || scene.sceneId || null
-        sceneVideos[sceneIndex] = {
-          ...(sceneVideos[sceneIndex] || {}),
-          sceneId,  // 写入 sceneId 以便后续迁移时匹配
-          videoUrl: videoUrl,
-          isTemporary: true,
-        }
-        newRecordIdForMigration = targetRecord.id
-        // 只迁移当前刚生成的那一个剧情视频，而不是整个数组
-        sceneVideosForMigration = [{
-          ...sceneVideos[sceneIndex],
-        }]
-        console.log(`[Video Webhook] 剧情视频迁移数据: sceneIndex=${sceneIndex}, sceneId=${sceneId}`)
-        await db
-          .update(projectData)
-          .set({ sceneVideoData: sceneVideos, updatedAt: new Date() })
-          .where(eq(projectData.id, targetRecord.id))
-        console.log(`[Video Webhook] 剧情视频 ${sceneIndex} videoUrl 已写入 projectData(v${targetRecord.version}):`, { projectId: taskProjectId, videoUrl })
-        // 更新 videoProjects.currentStep
-        await db.update(videoProjects)
-          .set({ currentStep: 'scene_video', updatedAt: new Date() })
-          .where(eq(videoProjects.id, taskProjectId))
-      }
-    } catch (dbError) {
-      console.error('[Video Webhook] 写入 projectData 失败:', dbError)
-    }
-  }
+  const version = await saveSceneVideo(taskId, videoUrl)
 
   // 通过 Pusher 推送到前端
   const pusherSuccess = await notifyVideoSuccess({
@@ -378,22 +261,11 @@ async function handleSuccessCallback(taskId: string, data: any, startTime: numbe
     originUrls,
     resolution,
     duration,
-    sceneIndex: !isNaN(sceneIndex) ? sceneIndex : undefined,
-    projectId: taskProjectId,
-    versionId: targetVersionId,
-    version: newVersion,
-    versionGroupId: taskVersionGroupId,
+    ...version,
   })
 
   if (!pusherSuccess) {
     console.warn('[Video Webhook] Pusher 推送失败，但回调仍会返回成功:', { taskId })
-  }
-
-  // 异步触发 R2 搬运（等 Pusher 推送后再开始，前端先用第三方临时链接展示）
-  if (newRecordIdForMigration && videoUrl) {
-    triggerSceneVideoMigration(taskProjectId!, newRecordIdForMigration, sceneVideosForMigration!).catch((err) => {
-      console.error('[Video Webhook] 触发剧情视频搬运失败:', err)
-    })
   }
 
   return NextResponse.json({
@@ -432,108 +304,7 @@ async function handleFailCallback(taskId: string, failMsg: string, errorCode: st
     console.warn('[Video Webhook] 托底失败:', { taskId, failMsg })
   }
 
-  // 查询任务映射，获取 projectId/itemId
-  let taskProjectId: string | undefined
-  let taskItemId: string | undefined
-  let taskVersionId: string | undefined
-  let taskVersionGroupId: string | undefined
-  try {
-    const taskRecord = await db
-      .select()
-      .from(aiGenerationTasks)
-      .where(eq(aiGenerationTasks.taskId, taskId))
-      .limit(1)
-
-    const task = taskRecord[0]
-    if (task) {
-      taskProjectId = task.projectId || undefined
-      taskItemId = task.itemId || undefined
-      taskVersionId = task.versionId || undefined
-      taskVersionGroupId = task.versionGroupId || undefined
-    }
-
-    // 失败时也要写入 projectData（清空视频URL，避免残留无效数据）
-    if (taskProjectId) {
-      try {
-        let targetVersionId: string
-        if (taskVersionGroupId) {
-          const activeVersionId = await getActiveVersionIdForFail(taskProjectId, taskVersionGroupId, taskVersionId)
-          targetVersionId = activeVersionId || taskVersionId || ''
-        } else {
-          targetVersionId = taskVersionId || ''
-        }
-
-        let targetRecord: any = null
-        if (targetVersionId) {
-          const [record] = await db
-            .select()
-            .from(projectData)
-            .where(eq(projectData.id, targetVersionId))
-            .limit(1)
-          targetRecord = record
-        }
-        if (!targetRecord) {
-          const [record] = await db
-            .select()
-            .from(projectData)
-            .where(eq(projectData.projectId, taskProjectId!))
-            .orderBy(desc(projectData.version))
-            .limit(1)
-          targetRecord = record
-        }
-
-        if (targetRecord) {
-          const safeJsonCopy = (value: any): any => {
-            if (value === null || value === undefined) return null
-            if (typeof value === 'string') {
-              try { return JSON.parse(value) } catch { return null }
-            }
-            return JSON.parse(JSON.stringify(value))
-          }
-
-          // 尝试解析 sceneIndex（itemId 可能是 sceneIndex）
-          let sceneIndex = NaN
-          if (taskItemId) {
-            sceneIndex = parseInt(taskItemId, 10)
-          }
-          const sceneVideos: any[] = safeJsonCopy(targetRecord.sceneVideoData) || []
-          if (!isNaN(sceneIndex)) {
-            // 确保数组预分配到 sceneIndex 位置
-            while (sceneVideos.length <= sceneIndex) {
-              sceneVideos.push({})
-            }
-            sceneVideos[sceneIndex] = { ...(sceneVideos[sceneIndex] || {}), videoUrl: '', generationError: failMsg }
-          } else {
-            // 无有效 sceneIndex 时写入所有（兼容逻辑）
-            for (let i = 0; i < sceneVideos.length; i++) {
-              if (!sceneVideos[i].videoUrl) {
-                sceneVideos[i] = { ...sceneVideos[i], videoUrl: '', generationError: failMsg }
-                break
-              }
-            }
-          }
-          await db.update(projectData).set({ sceneVideoData: sceneVideos, updatedAt: new Date() }).where(eq(projectData.id, targetRecord.id))
-          console.log(`[Video Webhook] 失败写入 projectData(v${targetRecord.version}): projectId=${taskProjectId}, itemId=${taskItemId}`)
-        }
-      } catch (dbError) {
-        console.error('[Video Webhook] 失败时写入 projectData 失败:', dbError)
-      }
-    }
-
-    // 更新任务状态为失败
-    await db.update(aiGenerationTasks)
-      .set({ status: 'failed', updatedAt: new Date() })
-      .where(eq(aiGenerationTasks.taskId, taskId))
-  } catch (updateError) {
-    console.error('[Video Webhook] 更新任务状态失败:', updateError)
-  }
-
-  // 通过 Pusher 推送失败事件到前端
-  await notifyTaskFail({
-    taskId,
-    error: failMsg || '视频生成失败',
-    errorCode
-  })
+  await failGenerationTask(taskId, failMsg || '视频生成失败', errorCode)
 
   return NextResponse.json({
     status: 'received',

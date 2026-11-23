@@ -1,7 +1,8 @@
+import { jsonbArrayContents } from '@/lib/jsonb-atomic'
 import { task } from "@trigger.dev/sdk"
 import { db } from "@/lib/db"
 import { projectData, assetMigrations } from "@/lib/schema"
-import { eq, and } from "drizzle-orm"
+import { eq, and, sql } from "drizzle-orm"
 import { S3Client, PutObjectCommand, HeadObjectCommand } from "@aws-sdk/client-s3"
 import { v4 as uuidv4 } from 'uuid'
 
@@ -295,6 +296,34 @@ export async function migrateUrlToR2(params: {
   }
 }
 
+/** Replace only references still pointing at this source, including copies in later versions. */
+async function replaceAssetReferences(
+  projectId: string,
+  field: 'characterData' | 'storyboardData' | 'sceneVideoData',
+  sourceUrl: string,
+  permanentUrl: string,
+) {
+  const column = projectData[field]
+  const keys = field === 'sceneVideoData' ? ['url', 'videoUrl'] :
+    ['url', 'imageUrl', 'thumbnailUrl', 'firstFrameUrl', 'lastFrameUrl']
+  const matches = sql.join(keys.map(key => sql`item ->> ${key}::text = ${sourceUrl}`), sql` OR `)
+  const array = jsonbArrayContents(column)
+  await db.update(projectData).set({
+    [field]: sql`(
+      SELECT jsonb_agg(CASE WHEN ${matches} THEN item || (
+        SELECT jsonb_object_agg(key, ${permanentUrl}::text)
+        FROM jsonb_each_text(item) WHERE key IN (${sql.join(keys.map(key => sql`${key}`), sql`, `)})
+          AND value = ${sourceUrl}
+      ) || '{"isTemporary":false}'::jsonb ELSE item END ORDER BY position)
+      FROM jsonb_array_elements(${array}) WITH ORDINALITY AS entries(item, position)
+    )`,
+    migrationStatus: 'completed',
+    migrationCompletedAt: new Date(),
+  }).where(and(eq(projectData.projectId, projectId), sql`EXISTS (
+    SELECT 1 FROM jsonb_array_elements(${array}) AS entries(item) WHERE ${matches}
+  )`))
+}
+
 export const migrateCharacterImage = task({
   id: "migrate-character-image",
   run: async (payload: {
@@ -329,57 +358,7 @@ export const migrateCharacterImage = task({
         permanentUrl: permanentUrl.substring(0, 80) + '...',
       })
 
-      // 2. 更新数据库 - 优先用 characterId 查找，否则用 characterIndex 兜底
-      const [data] = await db
-        .select({ characterData: projectData.characterData })
-        .from(projectData)
-        .where(eq(projectData.id, projectDataId))
-
-      if (!data || !data.characterData || !Array.isArray(data.characterData)) {
-        throw new Error('Character data not found or invalid')
-      }
-
-      // 根据 characterId 查找索引
-      let targetIndex = -1
-      if (characterId) {
-        targetIndex = data.characterData.findIndex((c: any) => String(c.id) === String(characterId))
-        console.log(`[migrate-character-image] 用 characterId=${characterId} 查找索引: ${targetIndex}`)
-      }
-
-      // 如果用 characterId 没找到，用 characterIndex 兜底
-      if (targetIndex < 0 && characterIndex >= 0 && characterIndex < data.characterData.length) {
-        targetIndex = characterIndex
-        console.log(`[migrate-character-image] characterId 未匹配到，用 characterIndex=${characterIndex} 兜底`)
-      }
-
-      if (targetIndex < 0) {
-        throw new Error(`未找到目标主角: characterId=${characterId}, characterIndex=${characterIndex}`)
-      }
-
-      // 更新指定索引的主角图片 URL
-      const updatedCharacterData = [...data.characterData]
-      if (updatedCharacterData[targetIndex]) {
-        updatedCharacterData[targetIndex] = {
-          ...updatedCharacterData[targetIndex],
-          imageUrl: permanentUrl,
-          isTemporary: false,
-        }
-      }
-
-      await db
-        .update(projectData)
-        .set({
-          characterData: updatedCharacterData,
-          migrationStatus: 'completed',
-          migrationCompletedAt: new Date(),
-        })
-        .where(eq(projectData.id, projectDataId))
-
-      console.log(`[migrate-character-image] 数据库更新成功`, {
-        projectDataId,
-        characterIndex: targetIndex,
-        characterId,
-      })
+      await replaceAssetReferences(projectId, 'characterData', tempUrl, permanentUrl)
 
       return {
         success: true,
@@ -443,80 +422,7 @@ export const migrateStoryboardImage = task({
         permanentUrl: permanentUrl.substring(0, 80) + '...',
       })
 
-      // 2. 更新数据库 - 优先用 sceneId 查找，否则用 storyboardIndex 兜底
-      const [data] = await db
-        .select({ storyboardData: projectData.storyboardData })
-        .from(projectData)
-        .where(eq(projectData.id, projectDataId))
-
-      if (!data || !data.storyboardData || !Array.isArray(data.storyboardData)) {
-        throw new Error('Storyboard data not found or invalid')
-      }
-
-      // 根据 sceneId 查找索引
-      let targetIndex = -1
-      if (sceneId) {
-        targetIndex = data.storyboardData.findIndex(
-          (s: any) => String(s.sceneId) === String(sceneId) || String(s.id) === String(sceneId)
-        )
-        console.log(`[migrate-storyboard-image] 用 sceneId=${sceneId} 查找索引: ${targetIndex}`)
-      }
-
-      // 如果用 sceneId 没找到，用 storyboardIndex 兜底
-      if (targetIndex < 0 && storyboardIndex >= 0 && storyboardIndex < data.storyboardData.length) {
-        targetIndex = storyboardIndex
-        console.log(`[migrate-storyboard-image] sceneId 未匹配到，用 storyboardIndex=${storyboardIndex} 兜底`)
-      }
-
-      if (targetIndex < 0) {
-        throw new Error(`未找到目标分镜: sceneId=${sceneId}, storyboardIndex=${storyboardIndex}`)
-      }
-
-      // 更新指定索引的分镜图 URL
-      const updatedStoryboardData = [...data.storyboardData]
-      if (updatedStoryboardData[targetIndex]) {
-        const existingStoryboard = updatedStoryboardData[targetIndex]
-        
-        // 首尾帧模式：分别更新 firstFrameUrl 或 lastFrameUrl
-        if (frameType === 'first') {
-          updatedStoryboardData[targetIndex] = {
-            ...existingStoryboard,
-            firstFrameUrl: permanentUrl,
-            imageUrl: permanentUrl, // 首帧作为主图
-            isTemporary: false,
-          }
-        } else if (frameType === 'last') {
-          updatedStoryboardData[targetIndex] = {
-            ...existingStoryboard,
-            lastFrameUrl: permanentUrl,
-            isTemporary: false,
-          }
-        } else {
-          // 普通模式：只更新 imageUrl
-          updatedStoryboardData[targetIndex] = {
-            ...existingStoryboard,
-            imageUrl: permanentUrl,
-            isTemporary: false,
-          }
-        }
-      }
-
-      await db
-        .update(projectData)
-        .set({
-          storyboardData: updatedStoryboardData,
-          migrationStatus: 'completed',
-          migrationCompletedAt: new Date(),
-        })
-        .where(eq(projectData.id, projectDataId))
-
-      console.log(`[migrate-storyboard-image] 数据库更新成功`, {
-        projectDataId,
-        storyboardIndex: targetIndex,
-        sceneId,
-        frameType,
-        permanentUrl: permanentUrl.substring(0, 80) + '...',
-      })
+      await replaceAssetReferences(projectId, 'storyboardData', tempUrl, permanentUrl)
 
       return {
         success: true,
@@ -570,69 +476,7 @@ export const migrateSceneVideo = task({
         permanentUrl: permanentUrl.substring(0, 80) + '...',
       })
 
-      // 2. 更新数据库 - 优先用 sceneId 查找，否则用 sceneIndex 兜底
-      const [data] = await db
-        .select({ sceneVideoData: projectData.sceneVideoData })
-        .from(projectData)
-        .where(eq(projectData.id, projectDataId))
-
-      if (!data || !data.sceneVideoData || !Array.isArray(data.sceneVideoData)) {
-        throw new Error('Scene video data not found or invalid')
-      }
-
-      console.log(`[migrate-scene-video] 当前 sceneVideoData 结构:`, {
-        length: data.sceneVideoData.length,
-        items: data.sceneVideoData.map((s: any, i: number) => ({
-          index: i,
-          sceneId: s.sceneId,
-          id: s.id,
-          hasVideoUrl: !!s.videoUrl,
-        })),
-      })
-
-      // 根据 sceneId 查找索引
-      let targetIndex = -1
-      if (sceneId) {
-        targetIndex = data.sceneVideoData.findIndex(
-          (s: any) => String(s.sceneId) === String(sceneId) || String(s.id) === String(sceneId)
-        )
-        console.log(`[migrate-scene-video] 用 sceneId=${sceneId} 查找索引: ${targetIndex}`)
-      }
-
-      // 如果用 sceneId 没找到，用 sceneIndex 兜底
-      if (targetIndex < 0 && sceneIndex >= 0 && sceneIndex < data.sceneVideoData.length) {
-        targetIndex = sceneIndex
-        console.log(`[migrate-scene-video] sceneId 未匹配到，用 sceneIndex=${sceneIndex} 兜底`)
-      }
-
-      if (targetIndex < 0) {
-        throw new Error(`未找到目标视频: sceneId=${sceneId}, sceneIndex=${sceneIndex}`)
-      }
-
-      // 更新指定索引的视频 URL
-      const updatedSceneVideoData = [...data.sceneVideoData]
-      if (updatedSceneVideoData[targetIndex]) {
-        updatedSceneVideoData[targetIndex] = {
-          ...updatedSceneVideoData[targetIndex],
-          videoUrl: permanentUrl,
-          isTemporary: false,
-        }
-      }
-
-      await db
-        .update(projectData)
-        .set({
-          sceneVideoData: updatedSceneVideoData,
-          migrationStatus: 'completed',
-          migrationCompletedAt: new Date(),
-        })
-        .where(eq(projectData.id, projectDataId))
-
-      console.log(`[migrate-scene-video] 数据库更新成功`, {
-        projectDataId,
-        sceneIndex: targetIndex,
-        sceneId,
-      })
+      await replaceAssetReferences(projectId, 'sceneVideoData', tempUrl, permanentUrl)
 
       return {
         success: true,
@@ -721,19 +565,16 @@ export const migrateFinalVideo = task({
         })
       }
 
-      // 更新数据库
-      await db
-        .update(projectData)
-        .set({
-          ...updates,
-          migrationStatus: 'completed',
-          migrationCompletedAt: new Date(),
-        })
-        .where(eq(projectData.id, projectDataId))
-
-      console.log(`[migrate-final-video] 数据库更新成功`, {
-        projectDataId,
-      })
+      if (videoUrl && updates.finalVideoUrl) {
+        await db.update(projectData)
+          .set({ finalVideoUrl: updates.finalVideoUrl, migrationStatus: 'completed', migrationCompletedAt: new Date() })
+          .where(and(eq(projectData.projectId, projectId), eq(projectData.finalVideoUrl, videoUrl)))
+      }
+      if (thumbnailUrl && updates.finalVideoThumbnail) {
+        await db.update(projectData)
+          .set({ finalVideoThumbnail: updates.finalVideoThumbnail, migrationStatus: 'completed', migrationCompletedAt: new Date() })
+          .where(and(eq(projectData.projectId, projectId), eq(projectData.finalVideoThumbnail, thumbnailUrl)))
+      }
 
       return {
         success: true,

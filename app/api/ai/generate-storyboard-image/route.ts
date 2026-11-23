@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from "next/server"
 import { getServerSession } from 'next-auth/next'
 import { authOptions } from '@/lib/auth'
-import { getUserPoints, deductPoints, PointsAction } from '@/lib/points'
+import { getUserPoints } from '@/lib/points'
+import { saveGeneratedImage } from '@/lib/image-generation-result'
 import { db } from '@/lib/db'
 import { aiGenerationTasks } from '@/lib/schema'
 import { v4 as uuidv4 } from 'uuid'
-import { eq } from 'drizzle-orm'
 
 /**
  * POST /api/ai/generate-storyboard-image
@@ -60,6 +60,7 @@ const WEBHOOK_URL = process.env.KIE_WEBHOOK_URL
  * - 默认分辨率：2K
  */
 async function generateFrameImage(
+  promptType: 'first' | 'last',
   prompt: string,
   aspectRatio: string,
   characterImages?: string[],
@@ -175,37 +176,16 @@ async function generateFrameImage(
   // 检查是否使用 webhook 模式
   const useWebhookMode = !!finalWebhookUrl
 
+  if (userId) {
+    await db.insert(aiGenerationTasks).values({
+      id: uuidv4(), taskId, userId, taskType: 'generate_storyboard_frame',
+      pointsAmount: 1, pointsDeducted: false, status: 'pending',
+      projectId: projectId || null, versionId: versionId || null,
+      itemId: itemId == null ? null : `${itemId}_${promptType}`,
+      versionGroupId: versionGroupId || null,
+    })
+  }
   if (useWebhookMode) {
-    // Webhook 模式：存储任务映射（用于 webhook 回调时处理结果）
-    // 存储两个任务：一个用于首帧，一个用于尾帧
-    // 通过 itemId 后缀区分：itemId_first 和 itemId_last
-    const promptType = prompt === options?.firstFramePrompt ? 'first' : 'last'
-    
-    if (userId) {
-      try {
-        // 获取完整的 itemId（可能需要从外部传入）
-        const baseItemId = itemId || null
-        const frameItemId = baseItemId ? `${baseItemId}_${promptType}` : null
-        
-        await db.insert(aiGenerationTasks).values({
-          id: uuidv4(),
-          taskId: taskId,
-          userId: userId,
-          taskType: 'generate_storyboard_frame',
-          pointsAmount: 1,
-          pointsDeducted: false,
-          status: 'pending',
-          projectId: projectId || null,
-          versionId: versionId || null,
-          itemId: frameItemId || null,
-          versionGroupId: versionGroupId || null,
-          newVersionId: null,
-        })
-        console.log('[generate-storyboard-image] generateFrameImage 任务映射已存储:', { taskId, userId, itemId: frameItemId, promptType })
-      } catch (error) {
-        console.error('[generate-storyboard-image] generateFrameImage 存储任务映射失败:', error)
-      }
-    }
     console.log('[generate-storyboard-image] generateFrameImage 使用 webhook 模式:', { taskId, promptType })
     return { success: true, images: { default: { url: '' } }, requestId: taskId, useWebhook: true }
   }
@@ -262,6 +242,7 @@ async function generateFrameImage(
     return { success: false, error: "No images generated" }
   }
 
+  if (userId) await saveGeneratedImage(taskId, images[0].url)
   return { success: true, images: { default: images[0] }, requestId: taskId }
 }
 
@@ -315,6 +296,7 @@ async function generateSingleStoryboard(
     })
 
     const frameResult = await generateFrameImage(
+      options.regenerateFrameType,
       framePrompt,
       aspectRatio,
       characterImages,
@@ -344,24 +326,9 @@ async function generateSingleStoryboard(
     }
 
     // 轮询模式：直接返回结果
-    const imageUrl = (frameResult.images as any)?.[0]?.url
+    const imageUrl = frameResult.images?.default?.url
     
     if (imageUrl) {
-      // 扣除积分（单个帧 1 积分）
-      if (userId) {
-        try {
-          await deductPoints(
-            userId,
-            1,
-            undefined,
-            PointsAction.GENERATE_STORYBOARD
-          )
-          console.log(`[generate-storyboard-image] 单帧模式：用户 ${userId} 生成分镜图，扣除1积分`)
-        } catch (deductError) {
-          console.error('[generate-storyboard-image] 扣除积分失败:', deductError)
-        }
-      }
-      
       return { 
         success: true, 
         images: {
@@ -389,9 +356,12 @@ async function generateSingleStoryboard(
     
     // 并行生成首帧和尾帧（传递所有参数用于存储任务映射）
     const [firstFrameResult, lastFrameResult] = await Promise.all([
-      generateFrameImage(options!.firstFramePrompt!, aspectRatio, characterImages, webhookUrl, userId, projectId, itemId, versionId, versionGroupId, options),
-      generateFrameImage(options!.lastFramePrompt!, aspectRatio, characterImages, webhookUrl, userId, projectId, itemId, versionId, versionGroupId, options)
+      generateFrameImage('first', options!.firstFramePrompt!, aspectRatio, characterImages, webhookUrl, userId, projectId, itemId, versionId, versionGroupId, options),
+      generateFrameImage('last', options!.lastFramePrompt!, aspectRatio, characterImages, webhookUrl, userId, projectId, itemId, versionId, versionGroupId, options)
     ])
+    if (!firstFrameResult.success || !lastFrameResult.success) {
+      return { success: false, error: firstFrameResult.error || lastFrameResult.error || 'Failed to generate both frames' }
+    }
     // 检查是否使用 webhook 模式
     const useWebhookMode = firstFrameResult.useWebhook || lastFrameResult.useWebhook
 
@@ -412,31 +382,16 @@ async function generateSingleStoryboard(
 
     const images: any = {}
     
-    if (firstFrameResult.success && (firstFrameResult.images as any)?.[0]?.url) {
-      images.firstFrame = { url: (firstFrameResult.images as any)[0].url }
+    if (firstFrameResult.success && firstFrameResult.images?.default?.url) {
+      images.firstFrame = { url: firstFrameResult.images.default.url }
     }
     
-    if (lastFrameResult.success && (lastFrameResult.images as any)?.[0]?.url) {
-      images.lastFrame = { url: (lastFrameResult.images as any)[0].url }
+    if (lastFrameResult.success && lastFrameResult.images?.default?.url) {
+      images.lastFrame = { url: lastFrameResult.images.default.url }
     }
     
     // 至少要有一个成功
     if (Object.keys(images).length > 0) {
-      // 扣除积分（首尾帧各1积分，共2积分）- 轮询模式下立即扣除
-      if (userId) {
-        try {
-          await deductPoints(
-            userId,
-            2,
-            undefined,
-            PointsAction.GENERATE_STORYBOARD
-          )
-          console.log(`[generate-storyboard-image] 首尾帧模式：用户 ${userId} 生成分镜图，扣除2积分`)
-        } catch (deductError) {
-          console.error('[generate-storyboard-image] 扣除积分失败:', deductError)
-        }
-      }
-      
       return { 
         success: true, 
         images,
@@ -618,7 +573,7 @@ async function generateSingleStoryboardOriginal(
       console.log('[generate-storyboard-image] 任务映射已存储:', { taskId, userId, versionId, versionGroupId })
     } catch (error) {
       console.error('[generate-storyboard-image] 存储任务映射失败:', error)
-      // 不阻止任务继续，因为积分扣除会在 webhook 回调时处理
+      throw error
     }
   }
 
@@ -679,32 +634,7 @@ async function generateSingleStoryboardOriginal(
     return { success: false, error: "No images generated" }
   }
 
-  // 轮询模式：任务已完成，立即扣除积分
-  if (userId) {
-    try {
-      // 更新任务状态为成功
-      await db.update(aiGenerationTasks)
-        .set({ 
-          status: 'success',
-          pointsDeducted: true,
-          updatedAt: new Date()
-        })
-        .where(eq(aiGenerationTasks.taskId, taskId))
-
-      // 扣除积分
-      await deductPoints(
-        userId,
-        1,
-        undefined,
-        PointsAction.GENERATE_STORYBOARD
-      )
-      console.log(`[generate-storyboard-image] 轮询模式：用户 ${userId} 成功生成分镜图，扣除1积分`)
-    } catch (deductError) {
-      console.error('[generate-storyboard-image] 轮询模式扣除积分失败:', deductError)
-      // 即使扣除积分失败，也返回成功结果
-    }
-  }
-
+  if (userId) await saveGeneratedImage(taskId, images[0].url)
   return { success: true, images, requestId: taskId }
 }
 

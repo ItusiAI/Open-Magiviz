@@ -1,9 +1,11 @@
 import { NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
+import { resolveVersionAssetUrls } from '@/lib/version-asset-urls'
+import { latestProjectVersionJoin } from '@/lib/latest-project-version'
 import { db } from '@/lib/db'
 import { videoProjects, projectData } from '@/lib/schema'
-import { eq, desc, sql } from 'drizzle-orm'
+import { eq } from 'drizzle-orm'
 
 // GET: 获取用户所有分镜图库
 export async function GET(request: Request) {
@@ -31,18 +33,18 @@ export async function GET(request: Request) {
       .from(videoProjects)
       .leftJoin(
         projectData,
-        sql`${projectData.projectId} = ${videoProjects.id} AND ${projectData.isActive} = true`
+        latestProjectVersionJoin
       )
       .where(eq(videoProjects.userId, session.user.id))
 
     // 提取并整理分镜图数据
     const allStoryboards: any[] = []
 
-    for (const row of rawData) {
+    for (const row of await resolveVersionAssetUrls(rawData)) {
       if (row.storyboardData && Array.isArray(row.storyboardData)) {
         for (let i = 0; i < row.storyboardData.length; i++) {
           const board = row.storyboardData[i]
-          if (board.imageUrl || board.prompt) {
+          if (board?.imageUrl || board?.prompt) {
             // 如果有搜索词，进行匹配
             if (search) {
               const searchLower = search.toLowerCase()

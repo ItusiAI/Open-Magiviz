@@ -1771,6 +1771,7 @@
     "noValidVideos": "没有有效的视频可以生成",
     "videoComposeSkipped": "跳过总视频合成",
     "noValidSceneVideosSkipFinal": "没有有效的剧情视频可合成总视频，请先成功生成至少一个剧情视频",
+    "sceneMissingForCompose": "第 {index} 段视频尚未生成成功，请先重新生成该片段。",
     "videoComposeFailed": "视频生成失败",
     "unknown": "未知",
     "scriptGenerationFailed": "剧情生成失败",

@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from "next/server"
 import { getServerSession } from 'next-auth/next'
 import { authOptions } from '@/lib/auth'
-import { getUserPoints, deductPoints, PointsAction } from '@/lib/points'
+import { getUserPoints } from '@/lib/points'
+import { saveSceneVideo } from '@/lib/video-generation-result'
 import { db } from '@/lib/db'
 import { aiGenerationTasks } from '@/lib/schema'
 import { v4 as uuidv4 } from 'uuid'
-import { eq } from 'drizzle-orm'
 
 /**
  * POST /api/ai/generate-story-video
@@ -255,10 +255,7 @@ async function generateSingleVideo(
  * - response.resultUrls: 成功时的视频URL数组
  */
 async function pollVideoStatus(
-  taskId: string,
-  userId?: string,
-  storedTaskId?: string,
-  duration?: string
+  taskId: string
 ): Promise<{ success: boolean; videoUrl?: string; requestId?: string; error?: string }> {
   // 15分钟超时 = 180次 × 5秒 = 900秒
   const maxRetries = 180
@@ -302,35 +299,6 @@ async function pollVideoStatus(
 
           if (videoUrl) {
             console.log('[generate-story-video] [Veo] 视频生成成功:', { taskId, videoUrl })
-            
-            // 轮询模式：任务已完成，立即扣除积分
-            if (userId && storedTaskId) {
-              try {
-                const durationSeconds = getDurationSeconds(duration)
-                const pointsAmount = durationSeconds * 2
-                
-                // 更新任务状态为成功
-                await db.update(aiGenerationTasks)
-                  .set({ 
-                    status: 'success',
-                    pointsDeducted: true,
-                    updatedAt: new Date()
-                  })
-                  .where(eq(aiGenerationTasks.taskId, storedTaskId))
-
-                // 扣除积分
-                await deductPoints(
-                  userId,
-                  pointsAmount,
-                  undefined,
-                  PointsAction.GENERATE_STORY_VIDEO
-                )
-                console.log(`[generate-story-video] [Veo] 轮询模式：用户 ${userId} 成功生成视频（${durationSeconds}秒），扣除 ${pointsAmount} 积分`)
-              } catch (deductError) {
-                console.error('[generate-story-video] [Veo] 轮询模式扣除积分失败:', deductError)
-                // 即使扣除积分失败，也返回成功结果
-              }
-            }
             
             return { success: true, videoUrl, requestId: taskId }
           }
@@ -601,13 +569,14 @@ async function generateWithVeo(
         status: 'pending',
         projectId: projectId || null,
         versionId: versionId || null,
-        itemId: sceneId ? String(sceneIndex) : null,
+        itemId: sceneIndex == null ? null : String(sceneIndex),
         versionGroupId: versionGroupId || null,
         newVersionId: null,
       })
       console.log(`[generate-story-video] [Veo ${isVeoLite ? '3.1 Lite' : (isVeoQuality ? '3.1 Quality' : '3.1 Fast')}] 任务映射已存储:`, { taskId, userId, pointsAmount, projectId, sceneIndex, sceneId, versionId, versionGroupId })
     } catch (error) {
       console.error('[generate-story-video] [Veo] 存储任务映射失败:', error)
+      throw error
     }
   }
 
@@ -615,7 +584,8 @@ async function generateWithVeo(
     return { success: true, requestId: taskId }
   }
 
-  const result = await pollVideoStatus(taskId, userId, taskId, duration)
+  const result = await pollVideoStatus(taskId)
+  if (userId && result.success && result.videoUrl) await saveSceneVideo(taskId, result.videoUrl)
   return result
 }
 
@@ -801,13 +771,14 @@ async function generateWithSeedance2(
         status: 'pending',
         projectId: projectId || null,
         versionId: versionId || null,
-        itemId: sceneId ? String(sceneIndex) : null,
+        itemId: sceneIndex == null ? null : String(sceneIndex),
         versionGroupId: versionGroupId || null,
         newVersionId: null,
       })
       console.log(`[generate-story-video] [${modelLabel}] 任务映射已存储:`, { taskId, userId, pointsAmount, projectId, sceneIndex, sceneId, versionId, versionGroupId })
     } catch (error) {
       console.error(`[generate-story-video] [${modelLabel}] 存储任务映射失败:`, error)
+      throw error
     }
   }
 
@@ -817,7 +788,8 @@ async function generateWithSeedance2(
   }
 
   // 轮询模式
-  const result = await pollSeedanceVideoStatus(taskId, userId, taskId, durationParam.toString(), is25, isFast, isMini, pointsPerSecond)
+  const result = await pollSeedanceVideoStatus(taskId, is25, isFast, isMini)
+  if (userId && result.success && result.videoUrl) await saveSceneVideo(taskId, result.videoUrl)
   return result
 }
 
@@ -826,17 +798,12 @@ async function generateWithSeedance2(
  */
 async function pollSeedanceVideoStatus(
   taskId: string,
-  userId?: string,
-  storedTaskId?: string,
-  duration?: string,
   is25?: boolean,
   isFast?: boolean,
-  isMini?: boolean,
-  pointsPerSecond?: number
+  isMini?: boolean
 ): Promise<{ success: boolean; videoUrl?: string; requestId?: string; error?: string }> {
   const maxRetries = 180 // 15分钟超时
   let retryCount = 0
-  const pts = pointsPerSecond ?? (is25 ? 9 : (isMini ? 1.5 : (isFast ? 2 : 3)))
   const label = is25 ? 'Seedance 2.5' : (isMini ? 'Seedance 2.0 Mini' : (isFast ? 'Seedance 2.0 Fast' : 'Seedance 2.0'))
 
   while (retryCount < maxRetries) {
@@ -874,34 +841,6 @@ async function pollSeedanceVideoStatus(
 
           if (videoUrl) {
             console.log(`[generate-story-video] [${label}] 视频生成成功:`, { taskId, videoUrl })
-
-            // 扣除积分
-            if (userId) {
-              try {
-                const durationSeconds = parseInt(duration || '8', 10)
-                const pointsAmount = Math.round(durationSeconds * pts)
-
-                // 更新任务状态为成功
-                await db.update(aiGenerationTasks)
-                  .set({
-                    status: 'success',
-                    pointsDeducted: true,
-                    updatedAt: new Date()
-                  })
-                  .where(eq(aiGenerationTasks.taskId, taskId))
-
-                // 扣除积分
-                await deductPoints(
-                  userId,
-                  pointsAmount,
-                  undefined,
-                  PointsAction.GENERATE_STORY_VIDEO
-                )
-                console.log(`[generate-story-video] [${label}] 用户 ${userId} 成功生成视频（${durationSeconds}秒），扣除 ${pointsAmount} 积分`)
-              } catch (deductError) {
-                console.error(`[generate-story-video] [${label}] 扣除积分失败:`, deductError)
-              }
-            }
 
             return { success: true, videoUrl, requestId: taskId }
           }
@@ -1073,13 +1012,14 @@ async function generateWithWan(
         status: 'pending',
         projectId: projectId || null,
         versionId: versionId || null,
-        itemId: sceneId ? String(sceneIndex) : null,
+        itemId: sceneIndex == null ? null : String(sceneIndex),
         versionGroupId: versionGroupId || null,
         newVersionId: null,
       })
       console.log(`[generate-story-video] [Wan 3.0] 任务映射已存储:`, { taskId, userId, pointsAmount, projectId, sceneIndex, sceneId, versionId, versionGroupId })
     } catch (error) {
       console.error(`[generate-story-video] [Wan 3.0] 存储任务映射失败:`, error)
+      throw error
     }
   }
 
@@ -1089,7 +1029,8 @@ async function generateWithWan(
   }
 
   // 轮询模式
-  const result = await pollWanVideoStatus(taskId, userId, durationParam.toString())
+  const result = await pollWanVideoStatus(taskId)
+  if (userId && result.success && result.videoUrl) await saveSceneVideo(taskId, result.videoUrl)
   return result
 }
 
@@ -1097,9 +1038,7 @@ async function generateWithWan(
  * 轮询查询 Wan 3.0 视频状态
  */
 async function pollWanVideoStatus(
-  taskId: string,
-  userId?: string,
-  duration?: string
+  taskId: string
 ): Promise<{ success: boolean; videoUrl?: string; requestId?: string; error?: string }> {
   const maxRetries = 180
   let retryCount = 0
@@ -1138,31 +1077,6 @@ async function pollWanVideoStatus(
 
           if (videoUrl) {
             console.log(`[generate-story-video] [Wan 3.0] 视频生成成功:`, { taskId, videoUrl })
-
-            if (userId) {
-              try {
-                const durationSeconds = parseInt(duration || '5', 10)
-                const pointsAmount = durationSeconds * 3
-
-                await db.update(aiGenerationTasks)
-                  .set({
-                    status: 'success',
-                    pointsDeducted: true,
-                    updatedAt: new Date()
-                  })
-                  .where(eq(aiGenerationTasks.taskId, taskId))
-
-                await deductPoints(
-                  userId,
-                  pointsAmount,
-                  undefined,
-                  PointsAction.GENERATE_STORY_VIDEO
-                )
-                console.log(`[generate-story-video] [Wan 3.0] 用户 ${userId} 成功生成视频（${durationSeconds}秒），扣除 ${pointsAmount} 积分`)
-              } catch (deductError) {
-                console.error(`[generate-story-video] [Wan 3.0] 扣除积分失败:`, deductError)
-              }
-            }
 
             return { success: true, videoUrl, requestId: taskId }
           }
@@ -1332,13 +1246,14 @@ async function generateWithWanPrime(
         status: 'pending',
         projectId: projectId || null,
         versionId: versionId || null,
-        itemId: sceneId ? String(sceneIndex) : null,
+        itemId: sceneIndex == null ? null : String(sceneIndex),
         versionGroupId: versionGroupId || null,
         newVersionId: null,
       })
       console.log(`[generate-story-video] [Wan 3.0 Prime] 任务映射已存储:`, { taskId, userId, pointsAmount, projectId, sceneIndex, sceneId, versionId, versionGroupId })
     } catch (error) {
       console.error(`[generate-story-video] [Wan 3.0 Prime] 存储任务映射失败:`, error)
+      throw error
     }
   }
 
@@ -1348,7 +1263,8 @@ async function generateWithWanPrime(
   }
 
   // 轮询模式
-  const result = await pollWanPrimeVideoStatus(taskId, userId, durationParam.toString())
+  const result = await pollWanPrimeVideoStatus(taskId)
+  if (userId && result.success && result.videoUrl) await saveSceneVideo(taskId, result.videoUrl)
   return result
 }
 
@@ -1356,9 +1272,7 @@ async function generateWithWanPrime(
  * 轮询查询 Wan 3.0 Prime 视频状态
  */
 async function pollWanPrimeVideoStatus(
-  taskId: string,
-  userId?: string,
-  duration?: string
+  taskId: string
 ): Promise<{ success: boolean; videoUrl?: string; requestId?: string; error?: string }> {
   const maxRetries = 180
   let retryCount = 0
@@ -1397,31 +1311,6 @@ async function pollWanPrimeVideoStatus(
 
           if (videoUrl) {
             console.log(`[generate-story-video] [Wan 3.0 Prime] 视频生成成功:`, { taskId, videoUrl })
-
-            if (userId) {
-              try {
-                const durationSeconds = parseInt(duration || '5', 10)
-                const pointsAmount = durationSeconds * 4
-
-                await db.update(aiGenerationTasks)
-                  .set({
-                    status: 'success',
-                    pointsDeducted: true,
-                    updatedAt: new Date()
-                  })
-                  .where(eq(aiGenerationTasks.taskId, taskId))
-
-                await deductPoints(
-                  userId,
-                  pointsAmount,
-                  undefined,
-                  PointsAction.GENERATE_STORY_VIDEO
-                )
-                console.log(`[generate-story-video] [Wan 3.0 Prime] 用户 ${userId} 成功生成视频（${durationSeconds}秒），扣除 ${pointsAmount} 积分`)
-              } catch (deductError) {
-                console.error(`[generate-story-video] [Wan 3.0 Prime] 扣除积分失败:`, deductError)
-              }
-            }
 
             return { success: true, videoUrl, requestId: taskId }
           }
@@ -1486,7 +1375,9 @@ async function generateWithHappyHorse(
     : 5
 
   // 构建 webhook URL
-  const finalWebhookUrl = webhookUrl || (projectId ? `${KLING_WEBHOOK_URL || `${process.env.NEXT_PUBLIC_APP_URL}/api/ai/kie/video-webhook`}?projectId=${projectId}&sceneIndex=${sceneIndex}&sceneId=${sceneId}&versionId=${versionId}&versionGroupId=${versionGroupId}` : (KLING_WEBHOOK_URL || `${process.env.NEXT_PUBLIC_APP_URL}/api/ai/kie/video-webhook`))
+  const finalWebhookUrl = webhookUrl || KLING_WEBHOOK_URL || (process.env.NEXT_PUBLIC_APP_URL
+    ? new URL('/api/ai/kie/video-webhook', process.env.NEXT_PUBLIC_APP_URL).href
+    : undefined)
 
   // 构建请求体
   // HappyHorse：API 调用 HappyHorse 1.1 接口（happyhorse-1-1/image-to-video），默认 720p
@@ -1567,13 +1458,14 @@ async function generateWithHappyHorse(
         status: 'pending',
         projectId: projectId || null,
         versionId: versionId || null,
-        itemId: sceneId ? String(sceneIndex) : null,
+        itemId: sceneIndex == null ? null : String(sceneIndex),
         versionGroupId: versionGroupId || null,
         newVersionId: null,
       })
       console.log(`[generate-story-video] [HappyHorse] 任务映射已存储:`, { taskId, userId, pointsAmount, projectId, sceneIndex, sceneId, versionId, versionGroupId })
     } catch (error) {
       console.error(`[generate-story-video] [HappyHorse] 存储任务映射失败:`, error)
+      throw error
     }
   }
 
@@ -1583,7 +1475,8 @@ async function generateWithHappyHorse(
   }
 
   // 轮询模式
-  const result = await pollHappyHorseVideoStatus(taskId, userId, durationParam.toString())
+  const result = await pollHappyHorseVideoStatus(taskId)
+  if (userId && result.success && result.videoUrl) await saveSceneVideo(taskId, result.videoUrl)
   return result
 }
 
@@ -1591,9 +1484,7 @@ async function generateWithHappyHorse(
  * 轮询查询 HappyHorse 视频状态
  */
 async function pollHappyHorseVideoStatus(
-  taskId: string,
-  userId?: string,
-  duration?: string
+  taskId: string
 ): Promise<{ success: boolean; videoUrl?: string; requestId?: string; error?: string }> {
   const maxRetries = 180
   let retryCount = 0
@@ -1632,31 +1523,6 @@ async function pollHappyHorseVideoStatus(
 
           if (videoUrl) {
             console.log(`[generate-story-video] [HappyHorse] 视频生成成功:`, { taskId, videoUrl })
-
-            if (userId) {
-              try {
-                const durationSeconds = parseInt(duration || '5', 10)
-                const pointsAmount = durationSeconds * 2
-
-                await db.update(aiGenerationTasks)
-                  .set({
-                    status: 'success',
-                    pointsDeducted: true,
-                    updatedAt: new Date()
-                  })
-                  .where(eq(aiGenerationTasks.taskId, taskId))
-
-                await deductPoints(
-                  userId,
-                  pointsAmount,
-                  `HappyHorse 视频生成: ${taskId}`
-                )
-
-                console.log(`[generate-story-video] [HappyHorse] 积分已扣除:`, { userId, pointsAmount, taskId })
-              } catch (error) {
-                console.error(`[generate-story-video] [HappyHorse] 扣除积分失败:`, error)
-              }
-            }
 
             return { success: true, videoUrl, requestId: taskId }
           }
@@ -1811,21 +1677,21 @@ async function generateWithGeminiOmni(
         status: 'pending',
         projectId: projectId || null,
         versionId: versionId || null,
-        itemId: sceneId ? String(sceneIndex) : null,
+        itemId: sceneIndex == null ? null : String(sceneIndex),
         versionGroupId: versionGroupId || null,
         newVersionId: null,
       })
       console.log(`[generate-story-video] [Gemini Omni] 任务映射已存储:`, { taskId, userId, pointsAmount, projectId, sceneIndex, sceneId, versionId, versionGroupId })
     } catch (dbError) {
       console.error(`[generate-story-video] [Gemini Omni] 存储任务映射失败:`, dbError)
+      throw dbError
     }
   }
 
-  return {
-    success: true,
-    videoUrl: '',
-    requestId: taskId
-  }
+  if (callbackUrl) return { success: true, requestId: taskId }
+  const result = await pollJobVideoStatus(taskId, KIE_GEMINI_OMNI_DETAIL_URL, 'Gemini Omni')
+  if (userId && result.success && result.videoUrl) await saveSceneVideo(taskId, result.videoUrl)
+  return result
 }
 
 
@@ -1959,13 +1825,14 @@ async function generateWithMinimaxH3(
         status: 'pending',
         projectId: projectId || null,
         versionId: versionId || null,
-        itemId: sceneId ? String(sceneIndex) : null,
+        itemId: sceneIndex == null ? null : String(sceneIndex),
         versionGroupId: versionGroupId || null,
         newVersionId: null,
       })
       console.log(`[generate-story-video] [MiniMax H3] 任务映射已存储:`, { taskId, userId, pointsAmount, projectId, sceneIndex, sceneId, versionId, versionGroupId })
     } catch (dbError) {
       console.error(`[generate-story-video] [MiniMax H3] 存储任务映射失败:`, dbError)
+      throw dbError
     }
   }
 
@@ -1975,7 +1842,8 @@ async function generateWithMinimaxH3(
   }
 
   // 轮询模式
-  const result = await pollMinimaxH3VideoStatus(taskId, userId, durationParam.toString())
+  const result = await pollMinimaxH3VideoStatus(taskId)
+  if (userId && result.success && result.videoUrl) await saveSceneVideo(taskId, result.videoUrl)
   return result
 }
 
@@ -1983,9 +1851,7 @@ async function generateWithMinimaxH3(
  * 轮询查询 MiniMax H3 视频状态
  */
 async function pollMinimaxH3VideoStatus(
-  taskId: string,
-  userId?: string,
-  duration?: string
+  taskId: string
 ): Promise<{ success: boolean; videoUrl?: string; requestId?: string; error?: string }> {
   // MiniMax H3 4-15s，轮询时间可以短一些
   const maxRetries = 180
@@ -2198,13 +2064,14 @@ async function generateWithKling(
         status: 'pending',
         projectId: projectId || null,
         versionId: versionId || null,
-        itemId: sceneId ? String(sceneIndex) : null,
+        itemId: sceneIndex == null ? null : String(sceneIndex),
         versionGroupId: versionGroupId || null,
         newVersionId: null,
       })
       console.log('[generate-story-video] [Kling 3.0] 任务映射已存储:', { taskId, userId, pointsAmount, projectId, sceneIndex, sceneId, versionId, versionGroupId })
     } catch (error) {
       console.error('[generate-story-video] [Kling 3.0] 存储任务映射失败:', error)
+      throw error
     }
   }
 
@@ -2214,25 +2081,23 @@ async function generateWithKling(
   }
 
   // 轮询模式
-  const result = await pollKlingVideoStatus(taskId, userId, taskId, durationParam)
+  const result = await pollJobVideoStatus(taskId, KIE_KLING_DETAIL_URL, 'Kling 3.0')
+  if (userId && result.success && result.videoUrl) await saveSceneVideo(taskId, result.videoUrl)
   return result
 }
 
 /**
  * 轮询查询 Kling 视频状态
  */
-async function pollKlingVideoStatus(
-  taskId: string,
-  userId?: string,
-  storedTaskId?: string,
-  duration?: string
+async function pollJobVideoStatus(
+  taskId: string, detailUrl: string, model: string
 ): Promise<{ success: boolean; videoUrl?: string; requestId?: string; error?: string }> {
   const maxRetries = 180 // 15分钟超时
   let retryCount = 0
 
   while (retryCount < maxRetries) {
     try {
-      const queryResponse = await fetch(`${KIE_KLING_DETAIL_URL}?taskId=${taskId}`, {
+      const queryResponse = await fetch(`${detailUrl}?taskId=${taskId}`, {
         method: 'GET',
         headers: {
           'Authorization': `Bearer ${KIE_API_KEY}`,
@@ -2241,14 +2106,14 @@ async function pollKlingVideoStatus(
       })
 
       if (!queryResponse.ok) {
-        console.error('[generate-story-video] [Kling 3.0] 查询失败:', queryResponse.status)
+        console.error(`[generate-story-video] [${model}] 查询失败:`, queryResponse.status)
         retryCount++
         await new Promise(resolve => setTimeout(resolve, 5000))
         continue
       }
 
       const queryData = await queryResponse.json()
-      console.log('[generate-story-video] [Kling 3.0] 查询状态:', {
+      console.log(`[generate-story-video] [${model}] 查询状态:`, {
         taskId,
         code: queryData.code,
         task: queryData.data
@@ -2256,43 +2121,15 @@ async function pollKlingVideoStatus(
 
       if (queryData.code === 200 && queryData.data) {
         const taskData = queryData.data
-        const taskStatus = taskData.taskStatus || taskData.task_status
+        const taskStatus = taskData.taskStatus || taskData.task_status || taskData.state
 
         // 成功
         if (taskStatus === 'SUCCESS' || taskStatus === 'success') {
-          const resultUrls = taskData.result?.resultUrls || []
-          const videoUrl = resultUrls[0] || ''
+          const result = taskData.result || (taskData.resultJson ? JSON.parse(taskData.resultJson) : {})
+          const videoUrl = result.resultUrls?.[0] || result.videoUrl
 
           if (videoUrl) {
-            console.log('[generate-story-video] [Kling 3.0] 视频生成成功:', { taskId, videoUrl })
-
-            // 扣除积分
-            if (userId) {
-              try {
-                const durationSeconds = parseInt(duration || '5', 10)
-                const pointsAmount = durationSeconds * 2
-
-                // 更新任务状态为成功
-                await db.update(aiGenerationTasks)
-                  .set({
-                    status: 'success',
-                    pointsDeducted: true,
-                    updatedAt: new Date()
-                  })
-                  .where(eq(aiGenerationTasks.taskId, taskId))
-
-                // 扣除积分
-                await deductPoints(
-                  userId,
-                  pointsAmount,
-                  undefined,
-                  PointsAction.GENERATE_STORY_VIDEO
-                )
-                console.log(`[generate-story-video] [Kling 3.0] 用户 ${userId} 成功生成视频（${durationSeconds}秒），扣除 ${pointsAmount} 积分`)
-              } catch (deductError) {
-                console.error('[generate-story-video] [Kling 3.0] 扣除积分失败:', deductError)
-              }
-            }
+            console.log(`[generate-story-video] [${model}] 视频生成成功:`, { taskId, videoUrl })
 
             return { success: true, videoUrl, requestId: taskId }
           }
@@ -2302,25 +2139,25 @@ async function pollKlingVideoStatus(
         // 失败
         if (taskStatus === 'FAILED' || taskStatus === 'fail') {
           const errorMsg = taskData.result?.failMsg || taskData.errorMessage || "Video generation failed"
-          console.error('[generate-story-video] [Kling 3.0] 视频生成失败:', { taskId, errorMsg })
+          console.error(`[generate-story-video] [${model}] 视频生成失败:`, { taskId, errorMsg })
           return { success: false, error: errorMsg }
         }
 
         // 生成中
         if (taskStatus === 'PENDING' || taskStatus === 'PROCESSING' || taskStatus === 'pending') {
-          console.log('[generate-story-video] [Kling 3.0] 视频生成中...', { taskId, status: taskStatus })
+          console.log(`[generate-story-video] [${model}] 视频生成中...`, { taskId, status: taskStatus })
         }
       }
 
     } catch (queryError) {
-      console.error('[generate-story-video] [Kling 3.0] 查询出错:', queryError)
+      console.error(`[generate-story-video] [${model}] 查询出错:`, queryError)
     }
 
     await new Promise(resolve => setTimeout(resolve, 5000))
     retryCount++
   }
 
-  console.error('[generate-story-video] [Kling 3.0] 轮询超时:', { taskId })
+  console.error(`[generate-story-video] [${model}] 轮询超时:`, { taskId })
   return { success: false, error: "Video generation timeout" }
 }
 

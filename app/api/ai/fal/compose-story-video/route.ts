@@ -3,7 +3,8 @@ import { getServerSession } from 'next-auth/next'
 import { authOptions } from '@/lib/auth'
 import { fal } from "@fal-ai/client"
 import { db } from '@/lib/db'
-import { aiGenerationTasks } from '@/lib/schema'
+import { and, desc, eq } from 'drizzle-orm'
+import { aiGenerationTasks, projectData, videoProjects } from '@/lib/schema'
 import { v4 as uuidv4 } from 'uuid'
 
 // 配置 FAL API Key（支持两个环境变量）
@@ -239,6 +240,22 @@ export async function POST(request: NextRequest) {
       )
     }
 
+    // Project compositions must have one video keyframe per scripted scene.
+    if (projectId) {
+      const [version] = await db.select({ scenes: projectData.scriptScenes })
+        .from(projectData).innerJoin(videoProjects, eq(videoProjects.id, projectData.projectId))
+        .where(and(eq(videoProjects.userId, session.user.id), eq(projectData.projectId, projectId),
+          versionId ? eq(projectData.id, versionId) : undefined))
+        .orderBy(desc(projectData.version)).limit(1)
+      if (!version) return NextResponse.json({ error: 'Version not found' }, { status: 404 })
+      const scenes = typeof version.scenes === 'string' ? JSON.parse(version.scenes) : version.scenes
+      const frameCount = tracks.filter((track: any) => track.type === 'video')
+        .reduce((count: number, track: any) => count + track.keyframes.length, 0)
+      if (Array.isArray(scenes) && scenes.length !== frameCount) {
+        return NextResponse.json({ error: 'Every scene needs a video before composing' }, { status: 409 })
+      }
+    }
+
     // 合并输出格式
     const format = {
       ...DEFAULT_OUTPUT_FORMAT,
@@ -294,6 +311,7 @@ export async function POST(request: NextRequest) {
         console.log('[compose-story-video] 任务映射已存储:', { request_id, userId: session.user.id, projectId, versionId, versionGroupId: body.versionGroupId, totalDuration })
       } catch (dbError) {
         console.error('[compose-story-video] 存储任务映射失败:', dbError)
+        throw dbError
       }
 
       return NextResponse.json({

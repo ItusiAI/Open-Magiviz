@@ -66,9 +66,31 @@ Magiviz 是一款 AI 驱动的智能视频创作平台，让每个人都能轻�
 
 
 
-### 🎬 核心五步工作流（详见 `components/operate.tsx`）
+### 🎬 核心五步工作流（详见 `components/workflow/`）
 
-应用的核心交互组件 `AIFunction`（位于 `components/operate.tsx`，约 10,289 行）实现了一套完整的「五步串行 + 可中断可恢复」AI 视频生成流水线。
+工作流已从单体文件 `components/operate.tsx` 拆分到 `components/workflow/` 目录。实际生效的实现是 `components/workflow/workflow-root.tsx`（组件 `WorkflowRoot`），`app/[locale]/create/page.tsx` 直接引用它；`components/operate.tsx` 仅作为行为对照基准保留，后续修改都在 `components/workflow/` 下进行。
+
+#### 目录结构与职责
+
+```
+components/workflow/
+├── workflow-root.tsx        # 根组件：持有全部状态与副作用，组装各步骤/面板/弹窗
+├── workflow-context.tsx     # Context 契约：state / actions / setters / refs
+├── workflow-types.ts        # 五步产物的显式类型（原先全是 any）
+├── workflow-constants.ts    # 模型/风格映射、媒体兼容模型、首尾帧限制
+├── workflow-steps.ts        # 步骤元信息表（顺序、i18n key）
+├── workflow-script-parser.ts# 宽松 JSON 解析 + 映射到 UI 结构
+├── workflow-resume.ts       # 恢复进度判定与场景对齐
+├── hooks/
+│   ├── use-pusher-tasks.ts       # Pusher 订阅 / 超时 / 卸载清理
+│   ├── use-workflow-generators.ts# 单个主角/分镜/视频生成器
+│   └── use-workflow-pipeline.ts  # 四阶段流水线（首次/重生/编辑后/恢复共用）
+├── steps/                   # 五个步骤的展示组件 + 步骤指示器
+├── panels/                  # 输入面板、场景行、图片预览浮层
+└── dialogs/                 # 预览、重新生成、保存编辑、购买与限额类弹窗
+```
+
+核心设计：状态与动作通过 `WorkflowProvider` 下发（`useWorkflow()` / `useWorkflowState()` / `useWorkflowActions()`），步骤组件只负责渲染，不持有自己的流程状态；四段生成逻辑（主角 → 分镜图 → 剧情视频 → 完整视频）抽在 `useWorkflowPipeline` 中，被首次生成、重新生成、编辑后自动重生成、恢复继续四条流程共用。
 
 #### 整体流程
 
@@ -108,11 +130,11 @@ Magiviz 是一款 AI 驱动的智能视频创作平台，让每个人都能轻�
 - 输入：用户提示词、时长、比例、视频风格、视频模型、参考图
 - 调 `generate-story-details` 生成结构化 JSON：标题、场景列表、角色列表（含主角描写与分镜/视频提示词）
 - 内置分段时长规则：根据 `videoModel` 决定每段时长（Veo 固定 8s；Seedance 2.5 支持 4-30s；Seedance 2.0 系列 4-15s；Wan 3.0 支持 2-30s 等）
-- 解析时使用 `tryParsePossiblyMalformedJson` 兼容 LLM 输出的非严格 JSON
+- 解析时使用 `workflow-script-parser.ts` 的 `tryParsePossiblyMalformedJson` 兼容 LLM 输出的非严格 JSON
 
 **步骤 2：主角生成（并行）**
 
-- 对 `scriptData.characters` 中每个角色调用 `generateCharacterForSingle`
+- 对 `scriptData.characters` 中每个角色调用 `generateCharacterForSingle`（位于 `hooks/use-workflow-generators.ts`）
 - 支持图生图：如果用户上传了角色参考图，会作为 `referenceImage` 传入
 - 错误处理：积分不足、其他 API 错误、JSON 解析失败均有独立分支
 - 实时状态：每个完成的主角立即更新到 UI（带失败覆盖层）
@@ -154,7 +176,7 @@ type WorkflowStep = 'idle' | 'script' | 'character' | 'storyboard' | 'scenes' | 
 
 - **暂停**：积分不足时自动暂停，弹出购买弹窗；用户也可手动暂停
 - **正在执行的 Pusher 任务**：暂停时先等待所有进行中的异步任务完成（最多 60s），再调用 `abortController.abort()` 取消新请求
-- **恢复**：从中断的步骤继续（`resumeWorkflow` 按 `workflowStep` 分发），不丢失已有数据
+- **恢复**：从中断的步骤继续（`handleResumeContinue` 按 `workflowStep` 分发），不丢失已有数据
 - **项目恢复**：通过 `resumeProjectId` + `resumeVersionId` 加载历史项目，按完成度自动跳转到下一步
 
 
@@ -166,6 +188,18 @@ type WorkflowStep = 'idle' | 'script' | 'character' | 'storyboard' | 'scenes' | 
 - 关联同一批次的所有重新生成任务
 - 数据库版本追踪
 - 历史版本回溯（原版本不会被覆盖）
+
+新版本由 `lib/versionMapper.ts` 的 `createNewVersion()` 创建：先对项目行加 `FOR UPDATE` 锁，再在同一事务里按 `MAX(version)+1` 插入，因此同一项目的并发回调不会写出两个相同版本号。`resolveTargetVersion()` 负责把「版本组 + 任务版本」解析成唯一的目标版本 ID，让同批次的所有回调都写进同一个新版本。
+
+#### 本地编辑 → 新版本（`/api/projects/[id]/edits`）
+
+用户手动改提示词或换图时，前端调用 `POST /api/projects/[id]/edits`，服务端用 `lib/workflow-edit.ts` 的 `prepareWorkflowEdit()` 计算「这次编辑会作废哪些下游产物」：
+
+- 改主角 → 找出引用该角色的场景，作废这些场景的分镜图与剧情视频
+- 改分镜图 → 作废对应场景的剧情视频
+- 改剧情视频提示词 → 只作废该场景的视频
+
+随后创建一个新版本承载编辑结果，并返回受影响的场景列表，前端据此自动触发局部重生成，避免整条流水线重跑。
 
 
 
@@ -225,6 +259,16 @@ UI 面板提供完整的生成参数控制：
 ### 📊 项目管理
 
 Magiviz 提供完整的项目生命周期管理体系，覆盖从创作、保存、版本追溯到成果导出的全部环节。
+
+#### 生成结果的写入保障
+
+回调写入是整条链路上最容易出错的一环（多个 webhook 并发到达、同一批次共用一个版本、积分只应扣一次），当前实现做了三件事：
+
+- **原子 JSONB 写入**（`lib/jsonb-atomic.ts`）：把「改一项」下沉到数据库端，用 `jsonb_set` 只改目标下标，其它元素原样保留，避免并发回调互相覆盖导致素材 URL 丢失。首尾帧模式下首帧/尾帧回调会并发到达，因此额外提供按 `id` 定位的 `jsonbUpsertArrayElementById`。
+- **任务表驱动**（`ai_generation_tasks`）：提交生成时先落一条任务映射（`taskId`、`userId`、`taskType`、`projectId`、`versionId`、`versionGroupId`、`itemId`），webhook 回调凭 `taskId` 反查目标版本与条目。
+- **写入 + 扣积分同事务**（`lib/generation-callback.ts`）：`saveGenerationResult()` 在一个事务里完成「锁任务行 → 校验余额 → 写素材 → 扣积分 → 写积分流水 → 标记任务成功」，重复回调会被识别为 duplicate 而不会重复扣费。
+
+素材落库后由 `trigger/migrate-assets.ts` 异步搬运到自有存储，搬运完成时用 SQL 表达式把**所有版本里**指向该临时地址的引用统一替换为永久地址（含首尾帧与缩略图字段）。
 
 #### 项目列表（`/projects`）
 
@@ -326,9 +370,9 @@ Magiviz 实现了一套**双层版本控制**：
 
 1. 详情页会展示项目状态和当前进度
 2. 点击 `继续生成` 跳转到 `/create?projectId=xxx&versionId=yyy`
-3. `AIFunction` 组件通过 `resumeProjectId` + `resumeVersionId` props 接收参数
+3. `WorkflowRoot` 组件通过 `resumeProjectId` + `resumeVersionId` props 接收参数
 4. `restoreProjectData` 调用 `/api/projects/:id` 和 `/api/projects/:id/data?version=:versionId` 恢复全部数据
-5. `useEffect` 根据完成度自动跳转到对应步骤：
+5. 恢复完成度由 `components/workflow/workflow-resume.ts` 的 `getResumeStep()` 判定，按完成度自动跳转到对应步骤：
 
 ```
 缺主角图 → 跳到步骤 2（character）
@@ -337,6 +381,8 @@ Magiviz 实现了一套**双层版本控制**：
 缺完整视频 → 跳到步骤 5（video）
 全部完成 → 显示「全部完成」提示
 ```
+
+分镜图数据在恢复时先经 `lib/storyboard-restore.ts` 归一化：库里同时存在普通模式、首尾帧拆条（`id` 带 `_first`/`_last`）和早期单条双帧字段三种历史格式，统一转成按场景下标对齐的结构，避免把已完成的项目误判成「还没生成」而重复扣积分。
 
 
 
@@ -483,7 +529,7 @@ Magiviz 实现了一套**双层版本控制**：
 ### AI 服务
 
 - **Kie.ai** - 集成多个视频生成模型
-- **ZenMux** - AI 剧情生成
+- **DeepSeek** - AI 剧情生成（`deepseek-flash`，OpenAI 兼容端点，关闭思考模式保证结构化 JSON 稳定）
 
 
 
@@ -536,7 +582,7 @@ STRIPE_WEBHOOK_SECRET="whsec_..."
 
 # AI 服务
 KIE_API_KEY="your-kie-api-key"
-ZENMUX_API_KEY="your-zenmux-api-key"
+DEEPSEEK_API_KEY="your-deepseek-api-key"
 ```
 
 
@@ -574,12 +620,24 @@ npm run dev
 │       ├── ai/                  # AI 相关 API
 │       │   ├── generate-story-details/   # 剧情生成
 │       │   ├── generate-story-video/     # 视频生成
-│       │   └── ...
+│       │   ├── generate-character-image/ # 主角生成
+│       │   ├── generate-storyboard-image/# 分镜图生成
+│       │   ├── fal/            # FAL 合成与回调
+│       │   └── kie/            # Kie.ai 生成与回调
+│       ├── projects/            # 项目、版本数据、编辑接口
 │       ├── stripe/              # 支付 API
 │       ├── admin/               # 管理 API
 │       └── auth/                # 认证 API
 ├── components/
-│   ├── operate.tsx              # 核心创作组件
+│   ├── workflow/                # 创作工作流（实际生效实现）
+│   │   ├── workflow-root.tsx    # 根组件
+│   │   ├── workflow-context.tsx # 状态/动作契约
+│   │   ├── workflow-types.ts    # 五步产物类型
+│   │   ├── hooks/               # Pusher、生成器、流水线
+│   │   ├── steps/               # 五个步骤展示组件
+│   │   ├── panels/              # 输入面板、场景行、预览浮层
+│   │   └── dialogs/             # 各类弹窗
+│   ├── operate.tsx              # 旧版单体工作流（仅作对照保留）
 │   ├── project-detail.tsx       # 项目详情
 │   ├── sidebar.tsx              # 侧边栏
 │   ├── ui/                      # UI 组件库
@@ -589,6 +647,14 @@ npm run dev
 │   ├── db.ts                    # 数据库连接
 │   ├── schema.ts                # 数据模型
 │   ├── stripe.ts                # Stripe 配置
+│   ├── versionMapper.ts         # 版本创建与目标版本解析
+│   ├── generation-callback.ts   # 回调写入 + 扣积分同事务
+│   ├── image-generation-result.ts # 图片结果落库
+│   ├── video-generation-result.ts # 视频结果落库
+│   ├── jsonb-atomic.ts          # jsonb 数组原子更新
+│   ├── workflow-edit.ts         # 本地编辑的影响面计算
+│   ├── storyboard-restore.ts    # 分镜图历史格式归一化
+│   ├── version-asset-urls.ts    # 素材永久地址解析
 │   └── ...
 ├── messages/
 │   ├── en.json                  # 英文翻译
@@ -708,6 +774,36 @@ POST /api/ai/generate-story-video
 
 
 
+### 本地编辑（创建新版本）
+
+```typescript
+POST /api/projects/:id/edits
+{
+  versionId: string,          // 当前编辑会话的版本 ID
+  versionGroupId: string,      // 版本组 ID
+  kind: 'character' | 'storyboard' | 'scene_video',
+  itemId: string | number,     // 被编辑的元素 ID
+  frame?: 'first' | 'last',    // 仅分镜图：编辑哪一帧
+  prompt?: string,             // 新的提示词
+  imageUrl?: string,           // 新的图片地址
+}
+// 返回 { versionId, version, affectedScenes }
+```
+
+服务端计算该编辑作废的下游产物（改主角 → 作废引用它的场景分镜与视频；改分镜 → 作废该场景视频），写入一个新版本并返回受影响的场景列表，前端据此做局部重生成。
+
+
+
+### 素材库查询
+
+```typescript
+GET /api/library/all?page=1&limit=30&search=关键词&type=all|characters|storyboards|videos
+```
+
+返回用户所有项目最新版本里的主角、分镜图、剧情视频与手动上传素材的统一列表，地址已替换为搬运后的永久链接。
+
+
+
 ## 部署指南
 
 
@@ -750,7 +846,7 @@ GITHUB_SECRET
 KIE_API_KEY
 KIE_VEO_WEBHOOK_URL
 KIE_VIDEO_WEBHOOK_URL
-ZENMUX_API_KEY
+DEEPSEEK_API_KEY
 
 # 邮件服务
 RESEND_API_KEY
@@ -856,9 +952,31 @@ Creative Input → AI Script Generation → Character Design → Storyboard → 
 
 
 
-### 🎬 Core Five-Step Workflow (See `components/operate.tsx`)
+### 🎬 Core Five-Step Workflow (See `components/workflow/`)
 
-The core interactive component `AIFunction` (located in `components/operate.tsx`, ~10,289 lines) implements a complete "five-step serial + interruptible & resumable" AI video generation pipeline.
+The workflow was split out of the monolithic `components/operate.tsx` into the `components/workflow/` directory. The implementation that actually runs is `components/workflow/workflow-root.tsx` (component `WorkflowRoot`), referenced directly by `app/[locale]/create/page.tsx`; `components/operate.tsx` is kept only as a behavioral reference, and all further changes belong under `components/workflow/`.
+
+#### Layout and Responsibilities
+
+```
+components/workflow/
+├── workflow-root.tsx        # Root component: owns all state and effects
+├── workflow-context.tsx     # Context contract: state / actions / setters / refs
+├── workflow-types.ts        # Explicit types for the five step outputs
+├── workflow-constants.ts    # Model/style maps, media-compatible models, frame limits
+├── workflow-steps.ts        # Step metadata table (order, i18n keys)
+├── workflow-script-parser.ts# Lenient JSON parsing + mapping to UI structures
+├── workflow-resume.ts       # Resume-progress detection and scene alignment
+├── hooks/
+│   ├── use-pusher-tasks.ts       # Pusher subscription / timeout / cleanup
+│   ├── use-workflow-generators.ts# Single character/storyboard/video generators
+│   └── use-workflow-pipeline.ts  # Four-stage pipeline shared by all flows
+├── steps/                   # The five step views + step indicator
+├── panels/                  # Input panel, scene rows, image preview overlay
+└── dialogs/                 # Preview, regenerate, save-edit, purchase and limit dialogs
+```
+
+Key design: state and actions are distributed through `WorkflowProvider` (`useWorkflow()` / `useWorkflowState()` / `useWorkflowActions()`), so step components only render and hold no flow state of their own. The four generation stages (character → storyboard → scene video → final video) live in `useWorkflowPipeline` and are shared by first-time generation, regeneration, post-edit auto-regeneration, and resume.
 
 #### Overall Flow
 
@@ -898,7 +1016,7 @@ The core interactive component `AIFunction` (located in `components/operate.tsx`
 - Input: User prompt, duration, aspect ratio, video style, video model, reference images
 - Calls `generate-story-details` to generate structured JSON: title, scene list, character list (including main character descriptions and storyboard/video prompts)
 - Built-in segment duration rules: determines per-segment duration based on `videoModel` (Veo fixed 8s; Seedance 2.5 supports 4-30s; Seedance 2.0 series 4-15s; Wan 3.0 supports 2-30s, etc.)
-- Uses `tryParsePossiblyMalformedJson` to handle non-strict JSON output from LLMs
+- Uses `tryParsePossiblyMalformedJson` from `workflow-script-parser.ts` to handle non-strict JSON output from LLMs
 
 **Step 2: Character Generation (Parallel)**
 
@@ -944,7 +1062,7 @@ The workflow supports pausing and resuming at any step:
 
 - **Pause**: Auto-pauses when credits are insufficient, showing purchase popup; users can also manually pause
 - **Executing Pusher Tasks**: When pausing, first waits for all in-progress async tasks to complete (up to 60s), then calls `abortController.abort()` to cancel new requests
-- **Resume**: Continues from the interrupted step (`resumeWorkflow` dispatches by `workflowStep`), no data loss
+- **Resume**: Continues from the interrupted step (`handleResumeContinue` dispatches by `workflowStep`), no data loss
 - **Project Resume**: Load historical projects via `resumeProjectId` + `resumeVersionId`, auto-jumps to the next step based on completion progress
 
 
@@ -956,6 +1074,18 @@ Each regeneration (script/character/storyboard/scene video/video) generates a ne
 - Associating all regeneration tasks in the same batch
 - Database version tracking
 - Historical version rollback (original versions are not overwritten)
+
+New versions are created by `createNewVersion()` in `lib/versionMapper.ts`: the project row is locked with `FOR UPDATE` first, then the insert with `MAX(version)+1` runs in the same transaction, so concurrent callbacks for one project cannot produce two identical version numbers. `resolveTargetVersion()` maps a version group plus task version to a single target version ID, so every callback in a batch writes into the same new version.
+
+#### Local Edits → New Version (`/api/projects/[id]/edits`)
+
+When a user edits a prompt or swaps an image, the frontend calls `POST /api/projects/[id]/edits`, and the server uses `prepareWorkflowEdit()` in `lib/workflow-edit.ts` to compute which downstream assets the edit invalidates:
+
+- Character edit → finds scenes referencing that character, invalidates their storyboards and scene videos
+- Storyboard edit → invalidates the scene video for that scene
+- Scene video prompt edit → invalidates only that scene's video
+
+A new version is then created to hold the edit, and the affected scene list is returned so the frontend can regenerate just those parts instead of rerunning the whole pipeline.
 
 
 
@@ -1014,6 +1144,16 @@ Each completed element immediately updates the UI:
 ### 📊 Project Management
 
 Magiviz provides a complete project lifecycle management system covering creation, saving, version tracking, and export.
+
+#### Safe Result Persistence
+
+Callback writes are the most failure-prone part of the pipeline (multiple webhooks arriving concurrently, one version shared by a batch, points that must be charged exactly once). The current implementation addresses this with three mechanisms:
+
+- **Atomic JSONB writes** (`lib/jsonb-atomic.ts`): "patching one element" is pushed down to the database via `jsonb_set`, so only the target index changes and other elements keep their current value, preventing concurrent callbacks from overwriting each other and losing asset URLs. In first-last frame mode the first/last callbacks race, so an id-based `jsonbUpsertArrayElementById` is provided as well.
+- **Task table driven** (`ai_generation_tasks`): submitting a generation first records a task mapping (`taskId`, `userId`, `taskType`, `projectId`, `versionId`, `versionGroupId`, `itemId`); webhook callbacks look up the target version and item by `taskId`.
+- **Write + charge in one transaction** (`lib/generation-callback.ts`): `saveGenerationResult()` locks the task row, validates the balance, writes the asset, deducts points, records the points ledger entry, and marks the task successful — all in a single transaction. Duplicate callbacks are detected and never charge twice.
+
+After the asset is stored, `trigger/migrate-assets.ts` moves it to permanent storage in the background; once complete, a SQL expression replaces **every** reference to that temporary URL across all versions (including first/last frame and thumbnail fields).
 
 #### Project List (`/projects`)
 
@@ -1112,9 +1252,9 @@ When user clicks an incomplete project from the project list:
 
 1. Detail page displays project status and current progress
 2. Click `Continue Generation` to jump to `/create?projectId=xxx&versionId=yyy`
-3. `AIFunction` component receives parameters via `resumeProjectId` + `resumeVersionId` props
+3. `WorkflowRoot` component receives parameters via `resumeProjectId` + `resumeVersionId` props
 4. `restoreProjectData` calls `/api/projects/:id` and `/api/projects/:id/data?version=:versionId` to restore all data
-5. `useEffect` auto-jumps to corresponding step based on completion:
+5. Completion is evaluated by `getResumeStep()` in `components/workflow/workflow-resume.ts`, which auto-jumps to the corresponding step:
 
 ```
 Missing character image → Jump to Step 2 (character)
@@ -1123,6 +1263,8 @@ Missing scene video → Jump to Step 4 (scenes)
 Missing final video → Jump to Step 5 (video)
 All complete → Show "All Complete" message
 ```
+
+Storyboard data is normalized on restore by `lib/storyboard-restore.ts`. The database holds three historical formats — plain mode, first/last frame split rows (ids suffixed with `_first`/`_last`), and early single-row dual-frame fields — all of which are converted into one structure aligned by scene index, so a finished project is never misread as "not generated yet" and never charged twice.
 
 
 
@@ -1269,7 +1411,7 @@ Each asset in the detail page supports one-click download:
 ### AI Services
 
 - **Kie.ai** - Multiple video generation model integration
-- **ZenMux** - AI script generation
+- **DeepSeek** - AI script generation (`deepseek-flash`, OpenAI-compatible endpoint, thinking disabled for stable structured JSON)
 
 
 
@@ -1322,7 +1464,7 @@ STRIPE_WEBHOOK_SECRET="whsec_..."
 
 # AI Services
 KIE_API_KEY="your-kie-api-key"
-ZENMUX_API_KEY="your-zenmux-api-key"
+DEEPSEEK_API_KEY="your-deepseek-api-key"
 ```
 
 
@@ -1360,12 +1502,24 @@ Visit `http://localhost:3000`
 │       ├── ai/                  # AI-related API
 │       │   ├── generate-story-details/   # Script generation
 │       │   ├── generate-story-video/     # Video generation
-│       │   └── ...
+│       │   ├── generate-character-image/ # Character generation
+│       │   ├── generate-storyboard-image/# Storyboard generation
+│       │   ├── fal/            # FAL composition and callbacks
+│       │   └── kie/            # Kie.ai generation and callbacks
+│       ├── projects/            # Projects, version data, edit endpoint
 │       ├── stripe/              # Payment API
 │       ├── admin/               # Admin API
 │       └── auth/                # Auth API
 ├── components/
-│   ├── operate.tsx              # Core creation component
+│   ├── workflow/                # Creation workflow (actual implementation)
+│   │   ├── workflow-root.tsx    # Root component
+│   │   ├── workflow-context.tsx # State/action contract
+│   │   ├── workflow-types.ts    # Five step output types
+│   │   ├── hooks/               # Pusher, generators, pipeline
+│   │   ├── steps/               # The five step views
+│   │   ├── panels/              # Input panel, scene rows, preview overlay
+│   │   └── dialogs/             # All dialogs
+│   ├── operate.tsx              # Legacy monolithic workflow (kept for reference)
 │   ├── project-detail.tsx       # Project detail
 │   ├── sidebar.tsx              # Sidebar
 │   ├── ui/                      # UI component library
@@ -1375,6 +1529,14 @@ Visit `http://localhost:3000`
 │   ├── db.ts                    # Database connection
 │   ├── schema.ts                # Data models
 │   ├── stripe.ts                # Stripe configuration
+│   ├── versionMapper.ts         # Version creation and target version resolution
+│   ├── generation-callback.ts   # Callback write + point charge in one transaction
+│   ├── image-generation-result.ts # Image result persistence
+│   ├── video-generation-result.ts # Video result persistence
+│   ├── jsonb-atomic.ts          # Atomic jsonb array updates
+│   ├── workflow-edit.ts         # Impact analysis for local edits
+│   ├── storyboard-restore.ts    # Storyboard history format normalization
+│   ├── version-asset-urls.ts    # Permanent asset URL resolution
 │   └── ...
 ├── messages/
 │   ├── en.json                  # English translations
@@ -1494,6 +1656,36 @@ POST /api/ai/generate-story-video
 
 
 
+### Local Edit (Creates a New Version)
+
+```typescript
+POST /api/projects/:id/edits
+{
+  versionId: string,          // Version ID of the current edit session
+  versionGroupId: string,      // Version group ID
+  kind: 'character' | 'storyboard' | 'scene_video',
+  itemId: string | number,     // Edited element ID
+  frame?: 'first' | 'last',    // Storyboard only: which frame to edit
+  prompt?: string,             // New prompt
+  imageUrl?: string,           // New image URL
+}
+// Returns { versionId, version, affectedScenes }
+```
+
+The server computes which downstream assets the edit invalidates (character edit → storyboards and videos of scenes referencing it; storyboard edit → that scene's video), writes the result into a new version, and returns the affected scene list so the frontend can regenerate only those parts.
+
+
+
+### Asset Library Query
+
+```typescript
+GET /api/library/all?page=1&limit=30&search=keyword&type=all|characters|storyboards|videos
+```
+
+Returns a unified list of characters, storyboards, scene videos, and manually uploaded assets across the latest version of every project, with URLs already resolved to their permanent locations.
+
+
+
 ## Deployment Guide
 
 
@@ -1536,7 +1728,7 @@ GITHUB_SECRET
 KIE_API_KEY
 KIE_VEO_WEBHOOK_URL
 KIE_VIDEO_WEBHOOK_URL
-ZENMUX_API_KEY
+DEEPSEEK_API_KEY
 
 # Email Service
 RESEND_API_KEY

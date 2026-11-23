@@ -3,8 +3,9 @@ import { getServerSession } from 'next-auth/next'
 import { authOptions } from '@/lib/auth'
 import { getUserPoints, deductPoints, PointsAction } from '@/lib/points'
 import { db } from '@/lib/db'
-import { projectData } from '@/lib/schema'
-import { eq, desc } from 'drizzle-orm'
+import { createNewVersion } from '@/lib/versionMapper'
+import { projectData, videoProjects } from '@/lib/schema'
+import { and, eq, desc } from 'drizzle-orm'
 
 /**
  * POST /api/ai/generate-story-details
@@ -14,13 +15,15 @@ import { eq, desc } from 'drizzle-orm'
  *   maxTokens?: number,        // 可选，生成长度（默认 65536，最大输出支持）
  *   temperature?: number       // 可选，采样温度
  *   projectId?: string         // 可选，项目 ID
- *   userImages?: string[]      // 可选：用户上传的图片 URL 列表（每张会被 Gemini 视觉识别为角色图或场景图）
+ *   userImages?: string[]      // 可选：用户上传的图片 URL 列表（每张会被视觉模型识别为角色图或场景图）
  * }
  *
- * 使用 ZenMux 调用 google/gemini-3.7-flash 生成结构化剧情 JSON（情节、场景、角色要点等）。
- * 请在环境变量中设置 ZENMUX_API_KEY=<your_key>
+ * 使用 DeepSeek 官方 API（OpenAI 兼容端点）调用 deepseek-flash（DeepSeek-V4.1-Flash-1017）
+ * 生成结构化剧情 JSON（情节、场景、角色要点等）。
+ * 请在环境变量中设置 DEEPSEEK_API_KEY=<your_key>
  *
- * Gemini 3.7 Flash 支持最大输出 65,536 tokens，强制输出结构化 JSON。
+ * deepseek-flash 支持 1M 上下文、最大 384K 输出，强制输出结构化 JSON。
+ * 本接口关闭思考模式（thinking: disabled），使结构化输出更快更稳定。
  * 每次成功生成扣除1积分，失败不扣积分
  */
 
@@ -37,8 +40,14 @@ type GenerateRequestBody = {
   userImages?: string[]   // 用户上传的参考图 URL 列表
 }
 
+/** DeepSeek 官方 API 端点（OpenAI 兼容），可用 DEEPSEEK_BASE_URL 覆盖 */
+const DEEPSEEK_BASE_URL = (process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com').replace(/\/+$/, '')
+
+/** 剧情生成模型：deepseek-flash 即 DeepSeek-V4.1-Flash-1017 */
+const STORY_MODEL = 'deepseek-flash'
+
 /**
- * 调用 Gemini 视觉模型识别每张用户上传的图片，归类为 character / scene / unknown
+ * 调用视觉模型识别每张用户上传的图片，归类为 character / scene / unknown
  * 返回结果包含该图在 userImages 数组中的 index 和 url
  */
 async function analyzeUserImages(
@@ -46,13 +55,13 @@ async function analyzeUserImages(
   apiKey: string,
   model: string
 ): Promise<Array<{ index: number; url: string; type: string; desc: string }>> {
-  const zenMuxUrl = 'https://zenmux.ai/api/v1/chat/completions'
+  const deepSeekUrl = `${DEEPSEEK_BASE_URL}/chat/completions`
   const results: Array<{ index: number; url: string; type: string; desc: string }> = []
 
-  // 并行调用 Gemini 视觉模型识别每张图片
+  // 并行调用视觉模型识别每张图片
   const tasks = imageUrls.map(async (url, index) => {
     try {
-      const r = await fetch(zenMuxUrl, {
+      const r = await fetch(deepSeekUrl, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -60,6 +69,9 @@ async function analyzeUserImages(
         },
         body: JSON.stringify({
           model,
+          response_format: { type: 'json_object' },
+          // 图片归类属于简单任务，关闭思考模式以降低延迟
+          thinking: { type: 'disabled' },
           messages: [
             {
               role: 'user',
@@ -127,6 +139,12 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Missing required parameter: prompt' }, { status: 400 })
     }
 
+    if (body.projectId) {
+      const [owned] = await db.select({ id: videoProjects.id }).from(videoProjects)
+        .where(and(eq(videoProjects.id, body.projectId), eq(videoProjects.userId, session.user.id))).limit(1)
+      if (!owned) return NextResponse.json({ error: 'Project not found' }, { status: 404 })
+    }
+
     // 检查积分是否足够（需要1积分）
     const userPoints = await getUserPoints(session.user.id)
     if (userPoints < 1) {
@@ -141,18 +159,18 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    const apiKey = process.env.ZENMUX_API_KEY
+    const apiKey = process.env.DEEPSEEK_API_KEY
     if (!apiKey) {
-      return NextResponse.json({ error: 'ZenMux API key not configured (ZENMUX_API_KEY)' }, { status: 500 })
+      return NextResponse.json({ error: 'DeepSeek API key not configured (DEEPSEEK_API_KEY)' }, { status: 500 })
     }
 
-    const model = 'google/gemini-3.7-flash'
+    const model = STORY_MODEL
     const maxTokens = typeof body.maxTokens === 'number'
       ? body.maxTokens
       : 65536
     const temperature = typeof body.temperature === 'number' ? body.temperature : 0.7
 
-    // 用户上传的图片（每张将被 Gemini 视觉模型识别为 character 或 scene）
+    // 用户上传的图片（每张将被视觉模型识别为 character 或 scene）
     const userImages: string[] = Array.isArray(body.userImages)
       ? body.userImages.filter((u: any) => typeof u === 'string' && u.trim().length > 0)
       : []
@@ -537,13 +555,15 @@ OUTPUT: Return ONLY valid JSON with no text before or after it.`
         }
       ],
       max_tokens: maxTokens,
-      temperature
+      temperature,
+      // 关闭思考模式：结构化 JSON 任务无需思维链，响应更快、更稳定
+      thinking: { type: 'disabled' }
     }
 
-    // Use ZenMux API - OpenAI-compatible endpoint
-    const zenMuxUrl = 'https://zenmux.ai/api/v1/chat/completions'
+    // Use DeepSeek API - OpenAI-compatible endpoint
+    const deepSeekUrl = `${DEEPSEEK_BASE_URL}/chat/completions`
 
-    // 直接使用 ZenMux HTTP 接口
+    // 直接使用 DeepSeek HTTP 接口
     const headers = {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${apiKey}`
@@ -551,7 +571,7 @@ OUTPUT: Return ONLY valid JSON with no text before or after it.`
 
     const doRequest = async (tokens: number) => {
       const bodyPayload = { ...payload, max_tokens: tokens }
-      const r = await fetch(zenMuxUrl, {
+      const r = await fetch(deepSeekUrl, {
         method: 'POST',
         headers,
         body: JSON.stringify(bodyPayload)
@@ -564,8 +584,18 @@ OUTPUT: Return ONLY valid JSON with no text before or after it.`
     let { res, json: respJson } = await doRequest(maxTokens)
 
     if (!res.ok) {
-      console.error('ZenMux error:', respJson)
-      return NextResponse.json({ error: 'ZenMux request failed', details: respJson }, { status: 502 })
+      console.error('DeepSeek error:', respJson)
+      const errMsg = String((respJson as any)?.error?.message || '')
+      const authFailed = /authentication|invalid.*api[\s_-]*key|api[\s_-]*key.*invalid/i.test(errMsg)
+      return NextResponse.json(
+        {
+          error: authFailed
+            ? 'DeepSeek API Key 无效，请在 .env.local 中检查 DEEPSEEK_API_KEY'
+            : 'DeepSeek request failed',
+          details: respJson
+        },
+        { status: 502 }
+      )
     }
 
     // 不再进行基于 max_tokens 的重试，使用首次返回结果
@@ -578,11 +608,19 @@ OUTPUT: Return ONLY valid JSON with no text before or after it.`
         generatedText = choice.message.content
       } else if (choice.message && Array.isArray(choice.message.content)) {
         generatedText = choice.message.content.join('\n')
+      } else if (choice.message && typeof choice.message.reasoning_content === 'string') {
+        // 兜底：若模型输出了思维链但正文为空
+        generatedText = choice.message.reasoning_content
       } else if (typeof choice.text === 'string') {
         generatedText = choice.text
       }
     } else if (typeof respJson.output === 'string') {
       generatedText = respJson.output
+    }
+
+    // DeepSeek JSON 模式：若输出无法识别为 JSON，内容会被替换为空格（看起来为空）
+    if (generatedText !== null && generatedText.trim().length === 0) {
+      console.error('[generate-story-details] DeepSeek 返回空内容, finish_reason:', respJson?.choices?.[0]?.finish_reason)
     }
 
     let parsedData: any = null
@@ -736,113 +774,48 @@ OUTPUT: Return ONLY valid JSON with no text before or after it.`
     // 验证生成的数据是否有效
     const isValidData = parsedData && typeof parsedData === 'object' && Array.isArray(parsedData.scenes) && parsedData.scenes.length > 0
 
-    // 版本号（仅在有效数据保存后有值），实际是 record.id（nanoid）
+    if (!isValidData) return NextResponse.json({ error: '生成的剧情缺少场景' }, { status: 502 })
+
     let savedVersion: string | null = null
-
-    // 只有成功生成有效数据时才扣除积分
-    if (isValidData) {
-      try {
-        await deductPoints(
-          session.user.id,
-          1,
-          undefined, // 不传描述，使用默认的ACTION_DESCRIPTIONS，前端会根据语言显示
-          PointsAction.GENERATE_STORY
-        )
-        console.log(`用户 ${session.user.id} 成功生成剧情，扣除1积分`)
-      } catch (deductError) {
-        // 如果扣除积分失败，记录错误但不影响返回结果（因为已经成功生成）
-        console.error('扣除积分失败:', deductError)
+    let versionNumber: number | null = null
+    let charge = true
+    if (body.projectId) {
+      const script = {
+        scriptTitle: parsedData.title || parsedData.summary || null,
+        scriptDescription: parsedData.summary || null,
+        scriptScenes: parsedData.scenes,
+        characterData: parsedData.characters || [],
+        storyboardData: parsedData.scenes.map((scene: any, index: number) => ({
+          id: scene.id ?? index + 1, sceneId: scene.id ?? index + 1, imageUrl: '',
+          plot: scene.plot || scene.description || '',
+        })),
+        sceneVideoData: null,
       }
-
-      // 保存剧情数据到 projectData
-      if (body.projectId) {
-        try {
-          // 如果有 versionGroupId，创建新版本记录
-          if (body.versionGroupId) {
-            const { nanoid } = await import('nanoid')
-            // 查找当前最新版本（用于计算版本号）
-            const [latestRecord] = await db
-              .select()
-              .from(projectData)
-              .where(eq(projectData.projectId, body.projectId))
-              .orderBy(desc(projectData.version))
-              .limit(1)
-
-            const currentMaxVersion = latestRecord?.version ?? 0
-            const newVersionNum = currentMaxVersion + 1
-
-            // 初始化 storyboardData：从 scriptScenes 构建，确保 webhook 回调时能匹配
-            const initialStoryboardData = (parsedData.scenes || []).map((scene: any, idx: number) => ({
-              id: scene.id || String(idx + 1),
-              sceneId: scene.id,
-              imageUrl: '',
-              plot: scene.plot || scene.description || '',
-            }))
-
-            const [newRecord] = await db
-              .insert(projectData)
-              .values({
-                id: nanoid(),
-                projectId: body.projectId,
-                version: newVersionNum,
-                scriptTitle: parsedData.title || parsedData.summary || null,
-                scriptDescription: parsedData.summary || null,
-                scriptScenes: parsedData.scenes || null,
-                characterData: parsedData.characters || null,
-                storyboardData: initialStoryboardData,
-                versionGroupId: body.versionGroupId,
-                isActive: true,
-                createdAt: new Date(),
-                updatedAt: new Date(),
-              })
-              .returning()
-
-            savedVersion = newRecord?.id || null
-            console.log(`[generate-story-details] 新版本已创建: projectId=${body.projectId}, recordId=${savedVersion}, version=${newVersionNum}, versionGroupId=${body.versionGroupId}`)
-          } else {
-            // 没有 versionGroupId，更新现有记录
-            const [record] = await db
-              .select()
-              .from(projectData)
-              .where(eq(projectData.projectId, body.projectId))
-              .limit(1)
-
-            if (record) {
-              // 初始化 storyboardData（从 scriptScenes 构建或更新现有）
-              let existingStoryboardData: any[] = []
-              try {
-                existingStoryboardData = typeof record.storyboardData === 'string'
-                  ? JSON.parse(record.storyboardData)
-                  : (record.storyboardData || [])
-              } catch {}
-              const initialStoryboardData = (parsedData.scenes || []).map((scene: any, idx: number) => {
-                const existing = existingStoryboardData.find((s: any) => String(s.sceneId) === String(scene.id) || String(s.id) === String(scene.id))
-                return existing || {
-                  id: scene.id || String(idx + 1),
-                  sceneId: scene.id,
-                  imageUrl: '',
-                  plot: scene.plot || scene.description || '',
-                }
-              })
-
-              await db
-                .update(projectData)
-                .set({
-                  scriptTitle: parsedData.title || parsedData.summary || null,
-                  scriptDescription: parsedData.summary || null,
-                  scriptScenes: parsedData.scenes || null,
-                  characterData: parsedData.characters || null,
-                  storyboardData: initialStoryboardData,
-                  updatedAt: new Date(),
-                })
-                .where(eq(projectData.id, record.id))
-              savedVersion = record.id
-              console.log(`[generate-story-details] 剧情数据已保存: projectId=${body.projectId}, recordId=${record.id}`)
-            }
-          }
-        } catch (dbError) {
-          console.error('[generate-story-details] 保存剧情数据失败:', dbError)
+      if (body.versionGroupId) {
+        const version = await createNewVersion(body.projectId, undefined, body.versionGroupId, 'script', script)
+        savedVersion = version.newVersionId
+        versionNumber = version.newVersionNumber
+        charge = version.created
+        if (!version.created) {
+          const [saved] = await db.select().from(projectData).where(eq(projectData.id, savedVersion))
+          parsedData = { ...parsedData, title: saved.scriptTitle, summary: saved.scriptDescription,
+            scenes: saved.scriptScenes, characters: saved.characterData }
         }
+      } else {
+        const [initial] = await db.select({ id: projectData.id, version: projectData.version })
+          .from(projectData).where(eq(projectData.projectId, body.projectId))
+          .orderBy(desc(projectData.version)).limit(1)
+        if (!initial) throw new Error('Missing initial version')
+        await db.update(projectData).set({ ...script, updatedAt: new Date() }).where(eq(projectData.id, initial.id))
+        savedVersion = initial.id
+        versionNumber = initial.version
+      }
+    }
+    if (charge) {
+      try {
+        await deductPoints(session.user.id, 1, undefined, PointsAction.GENERATE_STORY)
+      } catch (deductError) {
+        console.error('扣除剧情积分失败:', deductError)
       }
     }
 
@@ -853,6 +826,7 @@ OUTPUT: Return ONLY valid JSON with no text before or after it.`
       data: parsedData,
       raw: respJson,
       message: '剧情详情生成完成',
+      versionNumber,
       version: savedVersion  // 实际是 record.id（nanoid）
     })
   } catch (error) {

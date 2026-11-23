@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
+import { resolveVersionAssetUrls } from '@/lib/version-asset-urls'
 import { db } from '@/lib/db'
 import { videoProjects, projectData } from '@/lib/schema'
 import { eq, desc } from 'drizzle-orm'
@@ -54,7 +55,7 @@ export async function GET(
       .select()
       .from(projectData)
       .where(eq(projectData.projectId, id))
-      .orderBy(desc(projectData.version))
+      .orderBy(desc(projectData.version), desc(projectData.createdAt), desc(projectData.id))
       .limit(1)
 
     // 获取所有版本历史
@@ -67,7 +68,7 @@ export async function GET(
       })
       .from(projectData)
       .where(eq(projectData.projectId, id))
-      .orderBy(desc(projectData.version))
+      .orderBy(desc(projectData.version), desc(projectData.createdAt), desc(projectData.id))
 
     return NextResponse.json({
       success: true,
@@ -76,7 +77,7 @@ export async function GET(
           ...project,
           userId: undefined, // 隐藏 userId
         },
-        data: latestData || null,
+        data: latestData ? (await resolveVersionAssetUrls([latestData]))[0] : null,
         versions,
       },
     })
