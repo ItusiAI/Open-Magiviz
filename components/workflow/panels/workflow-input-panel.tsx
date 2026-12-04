@@ -57,7 +57,9 @@ export function WorkflowInputPanel({ placeholderText }: { placeholderText: strin
   const completed = uploadingItems.filter(item => item.status === 'done' && item.url)
   const characterCount = message.length
   const isNearLimit = characterCount > MAX_CHARACTERS * 0.9
-  const hasMedia = uploadingItems.some((it) => it.type === 'video' || it.type === 'audio')
+  const hasVideo = uploadingItems.some((it) => it.type === 'video')
+  const hasAudio = uploadingItems.some((it) => it.type === 'audio')
+  const hasMedia = hasVideo || hasAudio
   const firstLastFrameDisabled = FIRST_LAST_FRAME_UNSUPPORTED_MODELS.includes(videoModel)
 
   return (
@@ -382,21 +384,24 @@ export function WorkflowInputPanel({ placeholderText }: { placeholderText: strin
                 <div className="flex flex-wrap gap-1">
                   {[
                     { key: 'auto', label: t('videoModelAuto') },
-                    { key: 'veo31Lite', label: t(VIDEO_MODEL_MAP.veo31Lite as any) },
-                    { key: 'veo31Fast', label: t(VIDEO_MODEL_MAP.veo31Fast as any) },
-                    { key: 'veo31Quality', label: t(VIDEO_MODEL_MAP.veo31Quality as any) },
-                    { key: 'geminiOmni', label: t(VIDEO_MODEL_MAP.geminiOmni as any) },
                     { key: 'seedance25', label: t(VIDEO_MODEL_MAP.seedance25 as any) },
+                    { key: 'seedance25Flash', label: t(VIDEO_MODEL_MAP.seedance25Flash as any) },
                     { key: 'seedance2Fast', label: t(VIDEO_MODEL_MAP.seedance2Fast as any) },
                     { key: 'seedance2Mini', label: t(VIDEO_MODEL_MAP.seedance2Mini as any) },
                     { key: 'seedance2', label: t(VIDEO_MODEL_MAP.seedance2 as any) },
                     { key: 'kling3', label: t(VIDEO_MODEL_MAP.kling3 as any) },
-                    { key: 'happyHorse', label: t(VIDEO_MODEL_MAP.happyHorse as any) },
+                    { key: 'kling4Flash', label: t(VIDEO_MODEL_MAP.kling4Flash as any) },
                     { key: 'wan30', label: t(VIDEO_MODEL_MAP.wan30 as any) },
                     { key: 'wan30Prime', label: t(VIDEO_MODEL_MAP.wan30Prime as any) },
+                    { key: 'veo31Fast', label: t(VIDEO_MODEL_MAP.veo31Fast as any) },
+                    { key: 'veo31Lite', label: t(VIDEO_MODEL_MAP.veo31Lite as any) },
+                    { key: 'veo31Quality', label: t(VIDEO_MODEL_MAP.veo31Quality as any) },
+                    { key: 'geminiOmni', label: t(VIDEO_MODEL_MAP.geminiOmni as any) },
+                    { key: 'happyHorse', label: t(VIDEO_MODEL_MAP.happyHorse as any) },
                     { key: 'minimaxH3', label: t(VIDEO_MODEL_MAP.minimaxH3 as any) },
                   ].map((item) => {
-                    const disabled = !MEDIA_COMPATIBLE_MODELS.includes(item.key) && hasMedia && item.key !== 'auto'
+                    const audioBlockedModel = (item.key === 'geminiOmni' || item.key === 'kling4Flash') && hasAudio
+                    const disabled = (!MEDIA_COMPATIBLE_MODELS.includes(item.key) && hasMedia && item.key !== 'auto') || audioBlockedModel
                     return (
                       <button
                         key={item.key}

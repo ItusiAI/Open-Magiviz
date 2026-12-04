@@ -16,16 +16,18 @@ import { v4 as uuidv4 } from 'uuid'
  *   prompt: string,                      // 必需：视频生成提示词
  *   aspectRatio?: "16:9" | "9:16",       // 可选：画面比例，默认 16:9
  *   duration?: "4s" | "6s" | "8s",       // 可选：视频时长，默认 8s
- *   videoModel?: string,                 // 可选：视频模型（auto, veo31Fast, veo31Lite, veo31Quality, seedance25, seedance2Fast, seedance2Mini, seedance2, kling3, happyHorse, wan30, wan30Prime, minimaxH3）
+ *   videoModel?: string,                 // 可选：视频模型（auto, veo31Fast, veo31Lite, veo31Quality, seedance25, seedance25Flash, seedance2Fast, seedance2Mini, seedance2, kling3, kling4Flash, happyHorse, wan30, wan30Prime, geminiOmni, minimaxH3）
  *                                              auto: 根据 videoStyle 路由（默认）
  *                                              veo31Fast: Veo 3.1 Fast
  *                                              veo31Lite: Veo 3.1 Lite（1积分/s，性价比最高）
  *                                              veo31Quality: Veo 3.1 Quality（旗舰模型，最高画质，3积分/s）
  *                                              seedance25: Seedance 2.5（9积分/s，720p，4-30s）
+ *                                              seedance25Flash: Seedance 2.5 Flash（6积分/s，720p，4-30s）
  *                                              seedance2Fast: Seedance 2.0 Fast
  *                                              seedance2Mini: Seedance 2.0 Mini（1.5积分/s，720p）
  *                                              seedance2: Seedance 2.0
- *                                              kling3: Kling 3.0
+ *                                              kling3: Kling 4.0（4积分/s，3-30s，支持图片/视频/音频参考）
+ *                                              kling4Flash: Kling 4.0 Flash（3积分/s，3-20s，支持图片/视频参考，不支持独立音频）
  *                                              happyHorse: HappyHorse（2积分/s，默认 720p，调用 HappyHorse 1.1 接口）
  *                                              wan30: Wan 3.0（3积分/s，2-30s，默认 720p，支持首尾帧，audio on）
  *                                              wan30Prime: Wan 3.0 Prime（4积分/s，2-30s，默认 720p，支持首尾帧，audio on）
@@ -39,8 +41,8 @@ import { v4 as uuidv4 } from 'uuid'
  *   generationType?: string,              // 可选：视频生成模式（仅 Veo 支持）
  *                                              FIRST_AND_LAST_FRAMES_2_VIDEO: 首尾帧生视频
  *                                                  - 传1张图片：基于该图片生成视频
- *   videoUrls?: string[],                 // 可选：参考视频URL数组（仅 Seedance 2.0 / Seedance 2.0 Fast / Seedance 2.0 Mini 生效，<=3 个）
- *   audioUrls?: string[],                 // 可选：参考音频URL数组（仅 Seedance 2.0 / Seedance 2.0 Fast / Seedance 2.0 Mini 生效，<=3 段）
+ *   videoUrls?: string[],                 // 可选：参考视频URL数组（Seedance 系列 <=3 个；Kling 标准版 <=5 个 2-30s；Flash <=5 个 2-20s）
+ *   audioUrls?: string[],                 // 可选：参考音频URL数组（Seedance 系列 <=3 段；Kling 标准版映射为 voices <=3 个；Flash 不支持独立音频）
  *                                                  - 传2张图片：第一张作为首帧，第二张作为尾帧，生成过渡视频
  *                                              REFERENCE_2_VIDEO: 参考图生视频（需要1-3张图片）
  *                                                  - 重要：此模式目前仅支持 veo3_fast 模型
@@ -57,13 +59,15 @@ import { v4 as uuidv4 } from 'uuid'
  *
  * 路由逻辑：
  * - videoModel === 'seedance25' -> Seedance 2.5（9积分/s，720p，4-30s）
+ * - videoModel === 'seedance25Flash' -> Seedance 2.5 Flash（6积分/s，720p，4-30s）
  * - videoModel === 'veo31Lite' -> Veo 3.1 Lite（1积分/s，性价比最高）
  * - videoModel === 'veo31Fast' -> Veo 3.1 Fast（2积分/s）
  * - videoModel === 'veo31Quality' -> Veo 3.1 Quality（旗舰模型，最高画质，3积分/s）
  * - videoModel === 'seedance2Fast' -> Seedance 2.0 Fast（2积分/s）
  * - videoModel === 'seedance2Mini' -> Seedance 2.0 Mini（1.5积分/s，720p）
  * - videoModel === 'seedance2' -> Seedance 2.0（3积分/s）
- * - videoModel === 'kling3' -> Kling 3.0（2积分/s）
+ * - videoModel === 'kling3' -> Kling 4.0（4积分/s，3-30s，支持图片/视频/音频参考）
+ * - videoModel === 'kling4Flash' -> Kling 4.0 Flash（3积分/s，3-20s，支持图片/视频参考，不支持独立音频）
  * - videoModel === 'happyHorse' -> HappyHorse（2积分/s，默认 720p，调用 HappyHorse 1.1 接口）
  * - videoModel === 'wan30' -> Wan 3.0（3积分/s，2-30s，默认 720p，audio on，model=wan/3-0-video）
  * - videoModel === 'wan30Prime' -> Wan 3.0 Prime（4积分/s，2-30s，默认 720p，audio on，model=wan/3-0-video-prime）
@@ -89,7 +93,7 @@ const KIE_API_URL = "https://api.kie.ai/api/v1/veo/generate"
 const KIE_DETAIL_URL = "https://api.kie.ai/api/v1/veo/record-info"
 const KIE_API_KEY = process.env.KIE_API_KEY!
 
-// Kie.ai Kling 3.0 API 配置
+// Kie.ai Kling 4.0 API 配置（reference-to-video，model=kling-4.0/reference-to-video）
 const KIE_KLING_API_URL = "https://api.kie.ai/api/v1/jobs/createTask"
 const KIE_KLING_DETAIL_URL = "https://api.kie.ai/api/v1/jobs/get"
 
@@ -116,7 +120,7 @@ const KIE_MINIMAX_DETAIL_URL = "https://api.kie.ai/api/v1/jobs/get"
 // Webhook URL - VEO 视频使用专门的环境变量
 const WEBHOOK_URL = process.env.KIE_VEO_WEBHOOK_URL
 
-// Webhook URL - Kling 3.0 / Seedance 2.0 Fast / Wan 3.0 / HappyHorse 共用环境变量
+// Webhook URL - Kling 4.0 / Seedance 2.0 Fast / Wan 3.0 / HappyHorse 共用环境变量
 const KLING_WEBHOOK_URL = process.env.KIE_VIDEO_WEBHOOK_URL || process.env.KIE_KLING_WEBHOOK_URL
 
 /**
@@ -126,9 +130,12 @@ const KLING_WEBHOOK_URL = process.env.KIE_VIDEO_WEBHOOK_URL || process.env.KIE_K
  *   - videoModel='veo31Fast' -> Veo 3.1 Fast（2积分/s）
  *   - videoModel='veo31Quality' -> Veo 3.1 Quality（旗舰模型，最高画质）
  *   - videoModel='seedance2Fast' -> Seedance 2.0 Fast（2积分/s，audio on，720p，model=bytedance/seedance-2-fast）
+ *   - videoModel='seedance25' -> Seedance 2.5（9积分/s，audio on，720p，model=bytedance/seedance-2-5）
+ *   - videoModel='seedance25Flash' -> Seedance 2.5 Flash（6积分/s，audio on，720p，model=bytedance/seedance-2-5-flash）
  *   - videoModel='seedance2Mini' -> Seedance 2.0 Mini（1.5积分/s，audio on，720p，model=bytedance/seedance-2-mini）
  *   - videoModel='seedance2' -> Seedance 2.0  (3积分/s，audio on，720p，model=bytedance/seedance-2）
- *   - videoModel='kling3'     -> Kling 3.0（2积分/s）
+ *   - videoModel='kling3'     -> Kling 4.0（4积分/s，3-30s，720p，model=kling-4.0/reference-to-video，支持图片/视频/音频参考）
+ *   - videoModel='kling4Flash' -> Kling 4.0 Flash（3积分/s，3-20s，720p，model=kling-4.0/flash-reference-to-video，支持图片/视频参考，不支持独立音频）
  *   - videoModel='wan30'      -> Wan 3.0（3积分/s，2-30s，默认 720p，audio on，model=wan/3-0-video）
  *   - videoModel='wan30Prime' -> Wan 3.0 Prime（4积分/s，2-30s，默认 720p，audio on，model=wan/3-0-video-prime）
  *   - videoModel='minimaxH3'  -> MiniMax H3（2.5积分/s，4-15s，支持首尾帧，768p）
@@ -157,7 +164,7 @@ async function generateSingleVideo(
   referenceAudioUrls?: string[],
 ): Promise<{ success: boolean; videoUrl?: string; requestId?: string; error?: string }> {
   // videoModel === 'auto' 或未传 → 根据 videoStyle 回退路由
-  const effectiveModel = ['seedance25', 'seedance2Fast', 'seedance2Mini', 'seedance2', 'kling3', 'veo31Fast', 'veo31Lite', 'veo31Quality', 'happyHorse', 'wan30', 'wan30Prime', 'geminiOmni', 'minimaxH3'].includes(videoModel || '') ? videoModel : null
+  const effectiveModel = ['seedance25', 'seedance25Flash', 'seedance2Fast', 'seedance2Mini', 'seedance2', 'kling3', 'kling4Flash', 'veo31Fast', 'veo31Lite', 'veo31Quality', 'happyHorse', 'wan30', 'wan30Prime', 'geminiOmni', 'minimaxH3'].includes(videoModel || '') ? videoModel : null
   const styleFallbackModel = !effectiveModel
     ? (videoStyle === 'anime' ? 'seedance2Fast' : (videoStyle === 'ads' ? 'seedance2' : (videoStyle && videoStyle !== 'auto' ? 'veo31Fast' : null)))
     : null
@@ -166,6 +173,8 @@ async function generateSingleVideo(
   let taskType = 'generate_story_video_veo'
   if (routeTo === 'seedance25') {
     taskType = 'seedance_2_5_video'
+  } else if (routeTo === 'seedance25Flash') {
+    taskType = 'seedance_2_5_flash_video'
   } else if (routeTo === 'seedance2') {
     taskType = 'seedance_2_0_video'
   } else if (routeTo === 'seedance2Fast') {
@@ -173,7 +182,9 @@ async function generateSingleVideo(
   } else if (routeTo === 'seedance2Mini') {
     taskType = 'seedance_2_0_mini_video'
   } else if (routeTo === 'kling3') {
-    taskType = 'kling_3_0_video'
+    taskType = 'kling_4_0_video'
+  } else if (routeTo === 'kling4Flash') {
+    taskType = 'kling_4_0_flash_video'
   } else if (routeTo === 'wan30') {
     taskType = 'wan_3_0_video'
   } else if (routeTo === 'wan30Prime') {
@@ -185,21 +196,21 @@ async function generateSingleVideo(
   } else if (routeTo === 'happyHorse') {
     taskType = 'happyhorse_video'
   } else if (routeTo === 'geminiOmni') {
-    taskType = 'gemini_omni_video'
+    taskType = 'gemini_omni_1_2_flash_video'
   } else if (routeTo === 'minimaxH3') {
     taskType = 'minimax_h3_video'
   }
 
   // 根据路由目标调用对应模型
-  if (routeTo === 'seedance25' || routeTo === 'seedance2Fast' || routeTo === 'seedance2Mini' || routeTo === 'seedance2') {
+  if (routeTo === 'seedance25' || routeTo === 'seedance25Flash' || routeTo === 'seedance2Fast' || routeTo === 'seedance2Mini' || routeTo === 'seedance2') {
     // Seedance 支持首尾帧模式
     const seedanceResult = await generateWithSeedance2(imageUrl, prompt, aspectRatio, duration, videoModel, videoStyle, webhookUrl, userId, routeTo, projectId, sceneIndex, sceneId, versionId, versionGroupId, additionalImageUrls, referenceVideoUrls, referenceAudioUrls)
     return seedanceResult
   }
 
-  if (routeTo === 'kling3') {
-    // Kling 支持首尾帧模式
-    const klingResult = await generateWithKling(imageUrl, prompt, aspectRatio, duration, videoModel, videoStyle, webhookUrl, userId, projectId, sceneIndex, sceneId, versionId, versionGroupId, additionalImageUrls)
+  if (routeTo === 'kling3' || routeTo === 'kling4Flash') {
+    // Kling 4.0 reference-to-video：图片 + 参考视频 + 参考音频（Flash：图片 + 参考视频，不支持独立音频）
+    const klingResult = await generateWithKling(imageUrl, prompt, aspectRatio, duration, routeTo, videoStyle, webhookUrl, userId, projectId, sceneIndex, sceneId, versionId, versionGroupId, additionalImageUrls, referenceVideoUrls, referenceAudioUrls)
     return klingResult
   }
 
@@ -221,14 +232,9 @@ async function generateSingleVideo(
     return happyHorseResult
   }
 
-  // Gemini Omni - 1积分/s, 固定 4/6/8/10s, 1080p, 不支持首尾帧
+  // Gemini Omni 1.2 Flash - 2积分/s, 3-15s（首尾帧 3-10s），720p，支持首尾帧 + 单视频改编，不支持音频输入
   if (routeTo === 'geminiOmni') {
-    const durationSec = getDurationSeconds(duration)
-    const allowedDurations = [4, 6, 8, 10]
-    if (!allowedDurations.includes(durationSec)) {
-      return { success: false, error: `Gemini Omni 只支持 4/6/8/10s，当前: ${durationSec}s` }
-    }
-    const geminiResult = await generateWithGeminiOmni(imageUrl, prompt, aspectRatio, duration, webhookUrl, userId, projectId, sceneIndex, sceneId, versionId, versionGroupId, additionalImageUrls)
+    const geminiResult = await generateWithGeminiOmni(imageUrl, prompt, aspectRatio, duration, webhookUrl, userId, projectId, sceneIndex, sceneId, versionId, versionGroupId, additionalImageUrls, referenceVideoUrls, referenceAudioUrls, generationType)
     return geminiResult
   }
 
@@ -593,6 +599,7 @@ async function generateWithVeo(
  * 使用 Kie.ai Seedance 生成视频（图生视频/首尾帧视频）
  * routeTo 决定具体版本：
  *   - seedance25:    Seedance 2.5   (9积分/s，audio on，720p，model=bytedance/seedance-2-5）
+ *   - seedance25Flash: Seedance 2.5 Flash (6积分/s，audio on，720p，model=bytedance/seedance-2-5-flash）
  *   - seedance2Fast: Seedance 2.0 Fast（2积分/s，audio on，720p，model=bytedance/seedance-2-fast）
  *   - seedance2Mini: Seedance 2.0 Mini（1.5积分/s，audio on，720p，model=bytedance/seedance-2-mini）
  *   - seedance2:     Seedance 2.0     (3积分/s，audio on，720p，model=bytedance/seedance-2）
@@ -627,6 +634,7 @@ async function generateWithSeedance2(
   }
 
   const is25 = routeTo === 'seedance25'
+  const is25Flash = routeTo === 'seedance25Flash'
   const isFast = routeTo === 'seedance2Fast'
   const isMini = routeTo === 'seedance2Mini'
 
@@ -634,22 +642,25 @@ async function generateWithSeedance2(
   const validAspectRatios = ['1:1', '4:3', '3:4', '16:9', '9:16', '21:9', 'adaptive']
   const aspectRatioParam = validAspectRatios.includes(aspectRatio || '') ? aspectRatio! : '16:9'
 
-  // 验证时长 (4-30 for Seedance 2.5, 4-15 for others)
+  // 验证时长 (4-30 for Seedance 2.5 / Flash, 4-15 for others)
   const durationSeconds = parseInt(String(duration || '5').replace(/s$/i, ''), 10)
-  const maxDuration = is25 ? 30 : 15
+  const isLongDuration = is25 || is25Flash
+  const maxDuration = isLongDuration ? 30 : 15
   const durationParam = (!isNaN(durationSeconds) && durationSeconds >= 4 && durationSeconds <= maxDuration)
     ? durationSeconds
-    : (is25 ? 5 : 8)
+    : (isLongDuration ? 5 : 8)
 
   // 获取尾帧图片
   const lastFrameUrl = additionalImageUrls?.[0] || ''
 
-  // 选模型 id：Seedance 2.5 走 bytedance/seedance-2-5，Mini 走 seedance-2-mini，Fast 走 seedance-2-fast，否则 seedance-2
-  const kieModel = is25
-    ? 'bytedance/seedance-2-5'
-    : (isMini
-      ? 'bytedance/seedance-2-mini'
-      : (isFast ? 'bytedance/seedance-2-fast' : 'bytedance/seedance-2'))
+  // 选模型 id：Seedance 2.5 走 bytedance/seedance-2-5，Flash 走 bytedance/seedance-2-5-flash，Mini 走 seedance-2-mini，Fast 走 seedance-2-fast，否则 seedance-2
+  const kieModel = is25Flash
+    ? 'bytedance/seedance-2-5-flash'
+    : (is25
+      ? 'bytedance/seedance-2-5'
+      : (isMini
+        ? 'bytedance/seedance-2-mini'
+        : (isFast ? 'bytedance/seedance-2-fast' : 'bytedance/seedance-2')))
 
   const kieRequestBody: any = {
     model: kieModel,
@@ -692,15 +703,17 @@ async function generateWithSeedance2(
     kieRequestBody.callBackUrl = finalWebhookUrl
   }
 
-  const taskType = is25
-    ? 'seedance_2_5_video'
-    : (isMini
-      ? 'seedance_2_0_mini_video'
-      : (isFast ? 'seedance_2_0_fast_video' : 'seedance_2_0_video'))
-  const pointsPerSecond = is25 ? 9 : (isMini ? 1.5 : (isFast ? 2 : 3))
+  const taskType = is25Flash
+    ? 'seedance_2_5_flash_video'
+    : (is25
+      ? 'seedance_2_5_video'
+      : (isMini
+        ? 'seedance_2_0_mini_video'
+        : (isFast ? 'seedance_2_0_fast_video' : 'seedance_2_0_video')))
+  const pointsPerSecond = is25Flash ? 6 : (is25 ? 9 : (isMini ? 1.5 : (isFast ? 2 : 3)))
   const pointsAmount = Math.round(durationParam * pointsPerSecond)
 
-  const modelLabel = is25 ? 'Seedance 2.5' : (isMini ? 'Seedance 2.0 Mini' : (isFast ? 'Seedance 2.0 Fast' : 'Seedance 2.0'))
+  const modelLabel = is25Flash ? 'Seedance 2.5 Flash' : (is25 ? 'Seedance 2.5' : (isMini ? 'Seedance 2.0 Mini' : (isFast ? 'Seedance 2.0 Fast' : 'Seedance 2.0')))
 
   console.log(`[generate-story-video] [${modelLabel}] 创建视频任务:`, {
     imageUrl: imageUrl.substring(0, 50) + '...',
@@ -788,7 +801,7 @@ async function generateWithSeedance2(
   }
 
   // 轮询模式
-  const result = await pollSeedanceVideoStatus(taskId, is25, isFast, isMini)
+  const result = await pollSeedanceVideoStatus(taskId, is25 || is25Flash, isFast, isMini)
   if (userId && result.success && result.videoUrl) await saveSceneVideo(taskId, result.videoUrl)
   return result
 }
@@ -804,7 +817,7 @@ async function pollSeedanceVideoStatus(
 ): Promise<{ success: boolean; videoUrl?: string; requestId?: string; error?: string }> {
   const maxRetries = 180 // 15分钟超时
   let retryCount = 0
-  const label = is25 ? 'Seedance 2.5' : (isMini ? 'Seedance 2.0 Mini' : (isFast ? 'Seedance 2.0 Fast' : 'Seedance 2.0'))
+  const label = is25 ? 'Seedance 2.5 / Flash' : (isMini ? 'Seedance 2.0 Mini' : (isFast ? 'Seedance 2.0 Fast' : 'Seedance 2.0'))
 
   while (retryCount < maxRetries) {
     try {
@@ -1555,10 +1568,16 @@ async function pollHappyHorseVideoStatus(
 
 
 /**
- * 使用 Kie.ai Gemini Omni 生成视频
- * videoModel='geminiOmni' 时使用此函数
- * 1积分/s，固定 4/6/8/10s，1080p，不支持首尾帧
- * API文档: https://docs.kie.ai/cn/market/gemini-omni-video
+ * 使用 Kie.ai Gemini Omni 1.2 Flash 生成视频
+ * videoModel='geminiOmni' 时使用此函数（key 保持兼容，底层已升级到 1.2 Flash）
+ * 2积分/s，model=google/gemini-omni-flash-1-2，默认 720p
+ * 四种模式（每次请求只用一种）：
+ *   A 文本/参考图：无首帧、无视频时，duration 必填 3-15；image_urls <=6
+ *   B 仅首帧：first_frame_url 有值、无尾帧时，duration 必填 3-15
+ *   C 首尾帧：first + last 都有值时，duration 必填 3-10
+ *   D 视频改编：video_list 有值时（<=1，<=15s），不传 duration；可叠加 image_urls（配额：图片数 + 2 <= 7，有视频时图片 <=5）
+ * 首尾帧与图片/视频/角色互斥；不支持独立音频输入
+ * API文档: https://docs.kie.ai/cn/market/google/gemini-omni-flash-1-2
  */
 async function generateWithGeminiOmni(
   imageUrl: string,
@@ -1572,61 +1591,122 @@ async function generateWithGeminiOmni(
   sceneId?: string,
   versionId?: string,
   versionGroupId?: string,
-  additionalImageUrls?: string[]
+  additionalImageUrls?: string[],
+  referenceVideoUrls?: string[],
+  referenceAudioUrls?: string[],
+  generationType?: string
 ): Promise<{ success: boolean; videoUrl?: string; requestId?: string; error?: string }> {
   if (!prompt || !prompt.trim()) {
     return { success: false, error: "Prompt is required" }
   }
 
-  const durationSeconds = parseInt(String(duration || '8').replace(/s$/i, ''), 10)
-  const allowedDurations = [4, 6, 8, 10]
-  if (!allowedDurations.includes(durationSeconds)) {
-    return { success: false, error: `Gemini Omni 只支持 4/6/8/10s，当前: ${durationSeconds}s` }
+  const cleanRefAudios = (referenceAudioUrls || []).filter((u) => typeof u === "string" && u.trim().length > 0)
+  if (cleanRefAudios.length > 0) {
+    return { success: false, error: "Gemini Omni 1.2 Flash 不支持音频输入" }
   }
 
-  const resolution = '1080p'
-  const finalAspectRatio = aspectRatio || '16:9'
-  const taskType = 'gemini_omni_video'
-  const pointsPerSecond = 1
-  const pointsAmount = durationSeconds * pointsPerSecond
-
-  // 构建 image_urls：imageUrl + additionalImageUrls（Gemini Omni 不支持首尾帧，仅作参考图）
-  const allImageUrls: string[] = []
-  if (imageUrl && imageUrl.trim()) {
-    allImageUrls.push(imageUrl.trim())
-  }
-  if (additionalImageUrls && additionalImageUrls.length > 0) {
-    allImageUrls.push(...additionalImageUrls.filter(url => url && url.trim()))
+  const cleanImageUrl = (imageUrl || "").trim()
+  const cleanAdditional = (additionalImageUrls || []).filter((u) => typeof u === "string" && u.trim().length > 0)
+  const cleanRefVideos = (referenceVideoUrls || []).filter((u) => typeof u === "string" && u.trim().length > 0)
+  if (cleanRefVideos.length > 1) {
+    return { success: false, error: "Gemini Omni 1.2 Flash 每次最多输入 1 个视频" }
   }
 
-  const apiUrl = KIE_GEMINI_OMNI_API_URL
-  const callbackUrl = webhookUrl || KLING_WEBHOOK_URL
+  const allImages = [cleanImageUrl, ...cleanAdditional].filter((u) => u.length > 0)
+  if (cleanRefVideos.length === 0 && allImages.length === 0) {
+    // 纯文本模式也允许（Mode A 无图），不强制 imageUrl
+  }
 
-  // 构建请求体
+  const requestedSeconds = parseInt(String(duration || '8').replace(/s$/i, ''), 10)
+  const requestedSafe = (!isNaN(requestedSeconds) && requestedSeconds >= 3 && requestedSeconds <= 15)
+    ? requestedSeconds
+    : 8
+
+  const validAspectRatios = ['16:9', '9:16', 'auto']
+  const finalAspectRatio = validAspectRatios.includes(aspectRatio || '')
+    ? aspectRatio!
+    : (allImages.length > 0 ? 'auto' : '16:9')
+  const resolution = '720p'
+  const taskType = 'gemini_omni_1_2_flash_video'
+  const pointsPerSecond = 2
+
   const requestBody: any = {
-    model: 'gemini-omni-video',
+    model: 'google/gemini-omni-flash-1-2',
     input: {
       prompt: prompt.trim(),
-      duration: String(durationSeconds),
       aspect_ratio: finalAspectRatio,
-      resolution
+      resolution,
     }
   }
 
-  if (allImageUrls.length > 0) {
-    requestBody.input.image_urls = allImageUrls.slice(0, 7)
+  let billingSeconds = requestedSafe
+  let modeLabel = 'text'
+
+  if (cleanRefVideos.length > 0) {
+    // Mode D: 视频改编，不传 duration
+    if (allImages.length + 2 > 7) {
+      return { success: false, error: "Gemini Omni 1.2 Flash 配额超限：参考图数量 + 2（视频）需 <= 7，有视频时图片最多 5 张" }
+    }
+    requestBody.input.video_list = cleanRefVideos.slice(0, 1)
+    const refImages = allImages.slice(0, 5)
+    if (refImages.length > 0) {
+      requestBody.input.image_urls = refImages
+    }
+    modeLabel = 'video-edit'
+    billingSeconds = requestedSafe
+  } else if (generationType === 'first-last-frame' || generationType === 'FIRST_AND_LAST_FRAMES_2_VIDEO') {
+    // 首尾帧模式：首帧 + 可选尾帧，与 image_urls/video_list 互斥
+    if (!cleanImageUrl) {
+      return { success: false, error: "Gemini Omni 1.2 Flash 首尾帧模式需要提供首帧图片" }
+    }
+    requestBody.input.first_frame_url = cleanImageUrl
+    if (cleanAdditional.length > 0) {
+      requestBody.input.last_frame_url = cleanAdditional[0]
+      const clamped = Math.min(10, Math.max(3, requestedSafe))
+      requestBody.input.duration = clamped
+      billingSeconds = clamped
+      modeLabel = 'first-last-frame'
+    } else {
+      requestBody.input.duration = requestedSafe
+      billingSeconds = requestedSafe
+      modeLabel = 'first-frame'
+    }
+  } else if (allImages.length === 1) {
+    // 单图默认走首帧模式（Mode B），控制更稳
+    requestBody.input.first_frame_url = allImages[0]
+    requestBody.input.duration = requestedSafe
+    billingSeconds = requestedSafe
+    modeLabel = 'first-frame'
+  } else {
+    // Mode A: 文本/多参考图
+    if (allImages.length > 6) {
+      return { success: false, error: "Gemini Omni 1.2 Flash 参考图最多 6 张" }
+    }
+    if (allImages.length > 0) {
+      requestBody.input.image_urls = allImages.slice(0, 6)
+    }
+    requestBody.input.duration = requestedSafe
+    billingSeconds = requestedSafe
+    modeLabel = allImages.length > 0 ? 'reference-images' : 'text'
   }
+
+  const pointsAmount = billingSeconds * pointsPerSecond
+
+  const apiUrl = KIE_GEMINI_OMNI_API_URL
+  const callbackUrl = webhookUrl || KLING_WEBHOOK_URL
 
   if (callbackUrl) {
     requestBody.callBackUrl = callbackUrl
   }
 
-  console.log(`[generate-story-video] [Gemini Omni] 创建视频任务:`, {
+  console.log(`[generate-story-video] [Gemini Omni 1.2 Flash] 创建视频任务:`, {
     promptLength: prompt.length,
-    duration: durationSeconds,
+    mode: modeLabel,
+    duration: requestBody.input.duration ?? `(video-edit, billing ${billingSeconds}s)`,
     resolution,
     aspectRatio: finalAspectRatio,
-    imageCount: allImageUrls.length,
+    imageCount: allImages.length,
+    videoCount: cleanRefVideos.length,
     useWebhook: !!callbackUrl
   })
 
@@ -1645,24 +1725,24 @@ async function generateWithGeminiOmni(
   try {
     data = JSON.parse(responseText)
   } catch (e) {
-    console.error(`[generate-story-video] [Gemini Omni] 解析响应失败:`, responseText)
+    console.error(`[generate-story-video] [Gemini Omni 1.2 Flash] 解析响应失败:`, responseText)
     return { success: false, error: "Invalid API response" }
   }
 
-  console.log(`[generate-story-video] [Gemini Omni] API 响应:`, data)
+  console.log(`[generate-story-video] [Gemini Omni 1.2 Flash] API 响应:`, data)
 
   if (data.code !== 200) {
-    console.error(`[generate-story-video] [Gemini Omni] 生成失败:`, data.msg)
+    console.error(`[generate-story-video] [Gemini Omni 1.2 Flash] 生成失败:`, data.msg)
     return { success: false, error: data.msg || "Video generation failed" }
   }
 
   const taskId = data.data?.taskId
   if (!taskId) {
-    console.error(`[generate-story-video] [Gemini Omni] 未返回 taskId:`, data)
+    console.error(`[generate-story-video] [Gemini Omni 1.2 Flash] 未返回 taskId:`, data)
     return { success: false, error: "No task ID returned" }
   }
 
-  console.log(`[generate-story-video] [Gemini Omni] 任务创建成功:`, { taskId })
+  console.log(`[generate-story-video] [Gemini Omni 1.2 Flash] 任务创建成功:`, { taskId })
 
   // 存储任务映射（用于 webhook 回调时扣除积分）
   if (userId) {
@@ -1681,15 +1761,15 @@ async function generateWithGeminiOmni(
         versionGroupId: versionGroupId || null,
         newVersionId: null,
       })
-      console.log(`[generate-story-video] [Gemini Omni] 任务映射已存储:`, { taskId, userId, pointsAmount, projectId, sceneIndex, sceneId, versionId, versionGroupId })
+      console.log(`[generate-story-video] [Gemini Omni 1.2 Flash] 任务映射已存储:`, { taskId, userId, pointsAmount, projectId, sceneIndex, sceneId, versionId, versionGroupId })
     } catch (dbError) {
-      console.error(`[generate-story-video] [Gemini Omni] 存储任务映射失败:`, dbError)
+      console.error(`[generate-story-video] [Gemini Omni 1.2 Flash] 存储任务映射失败:`, dbError)
       throw dbError
     }
   }
 
   if (callbackUrl) return { success: true, requestId: taskId }
-  const result = await pollJobVideoStatus(taskId, KIE_GEMINI_OMNI_DETAIL_URL, 'Gemini Omni')
+  const result = await pollJobVideoStatus(taskId, KIE_GEMINI_OMNI_DETAIL_URL, 'Gemini Omni 1.2 Flash')
   if (userId && result.success && result.videoUrl) await saveSceneVideo(taskId, result.videoUrl)
   return result
 }
@@ -1920,9 +2000,12 @@ async function pollMinimaxH3VideoStatus(
 
 
 /**
- * 使用 Kie.ai Kling 3.0 生成视频（图生视频/首尾帧视频）
- * videoModel='kling3' 时使用此函数
- * 支持首尾帧模式：如果提供了 additionalImageUrls，会使用 image_urls[0] + image_urls[1]
+ * 使用 Kie.ai Kling 4.0 / 4.0 Flash 生成视频（reference-to-video）
+ * videoModel='kling3' 时使用标准版（key 保持兼容，底层已升级到 4.0）
+ * videoModel='kling4Flash' 时使用 Flash 版（model=kling-4.0/flash-reference-to-video，3积分/s，3-20s）
+ * imageUrl + additionalImageUrls 作为 image_urls 参考图；
+ * referenceVideoUrls -> video_urls（<=5），标准版 referenceAudioUrls -> voices（<=3，Flash 不支持独立音频）
+ * prompt 中未引用素材时自动追加 @image_1 / @video_1 / @Voice_1，避免“引用未声明素材”报错（Flash 无 voices）
  */
 async function generateWithKling(
   imageUrl: string,
@@ -1938,9 +2021,25 @@ async function generateWithKling(
   sceneId?: string,
   versionId?: string,
   versionGroupId?: string,
-  additionalImageUrls?: string[]
+  additionalImageUrls?: string[],
+  referenceVideoUrls?: string[],
+  referenceAudioUrls?: string[]
 ): Promise<{ success: boolean; videoUrl?: string; requestId?: string; error?: string }> {
-  if (!imageUrl || !imageUrl.trim()) {
+  const isFlash = videoModel === 'kling4Flash'
+  const maxDuration = isFlash ? 20 : 30
+  const modelLabel = isFlash ? 'Kling 4.0 Flash' : 'Kling 4.0'
+  const kieModel = isFlash ? 'kling-4.0/flash-reference-to-video' : 'kling-4.0/reference-to-video'
+  const pointsPerSecond = isFlash ? 3 : 4
+  const taskTypeValue = isFlash ? 'kling_4_0_flash_video' : 'kling_4_0_video'
+  const cleanImageUrl = (imageUrl || "").trim()
+  const cleanAdditional = (additionalImageUrls || []).filter((u) => typeof u === "string" && u.trim().length > 0)
+  const cleanRefVideos = (referenceVideoUrls || []).filter((u) => typeof u === "string" && u.trim().length > 0)
+  const cleanRefAudios = (referenceAudioUrls || []).filter((u) => typeof u === "string" && u.trim().length > 0)
+  if (isFlash && cleanRefAudios.length > 0) {
+    return { success: false, error: "Kling 4.0 Flash 不支持独立音频参考（仅标准版支持 voices）" }
+  }
+  const hasAnyMaterial = cleanImageUrl.length > 0 || cleanAdditional.length > 0 || cleanRefVideos.length > 0 || cleanRefAudios.length > 0
+  if (!cleanImageUrl && cleanRefVideos.length === 0 && cleanAdditional.length === 0) {
     return { success: false, error: "Image URL is required" }
   }
 
@@ -1948,15 +2047,17 @@ async function generateWithKling(
     return { success: false, error: "Prompt is required" }
   }
 
-  // Kling 支持的画面比例
-  const validAspectRatios = ['16:9', '9:16', '1:1']
-  const aspectRatioParam = validAspectRatios.includes(aspectRatio || '') ? aspectRatio! : '16:9'
+  // Kling 4.0 / Flash 支持的画面比例；无素材默认 16:9，有素材缺省可用 auto 自适应
+  const validAspectRatios = ['16:9', '9:16', '1:1', '21:9', '4:3', '3:4', 'auto']
+  const aspectRatioParam = validAspectRatios.includes(aspectRatio || '')
+    ? aspectRatio!
+    : (hasAnyMaterial ? 'auto' : '16:9')
 
-  // 验证时长 (3-15)
+  // 验证时长 (标准版 3-30，Flash 3-20)
   const durationSeconds = parseInt(String(duration || '5').replace(/s$/i, ''), 10)
-  const durationParam = (!isNaN(durationSeconds) && durationSeconds >= 3 && durationSeconds <= 15)
-    ? durationSeconds.toString()
-    : '5'
+  const durationParam = (!isNaN(durationSeconds) && durationSeconds >= 3 && durationSeconds <= maxDuration)
+    ? durationSeconds
+    : 5
 
   // 视频风格映射到增强提示词
   const videoStyleMap: Record<string, string> = {
@@ -1971,24 +2072,49 @@ async function generateWithKling(
     enhancedPrompt = `${prompt}, ${videoStyleMap[videoStyle]}`
   }
 
-  // 检查是否有尾帧图片
-  const lastFrameUrl = additionalImageUrls?.[0]
-  const hasFirstLastFrame = !!lastFrameUrl
+  // 参考素材：分镜首帧 + 尾帧图都作为 image_urls（Kling 4.0 / Flash 最多 10 张）
+  const imageUrls = [cleanImageUrl, ...cleanAdditional].filter((u) => u.length > 0).slice(0, 10)
+  // 参考视频：最多 5 个；标准版参考音频映射为 voices（最多 3 个，Flash 不支持）
+  const refVideoUrls = (referenceVideoUrls || []).filter((u) => typeof u === "string" && u.trim().length > 0).slice(0, 5)
+  const refAudioUrls = isFlash ? [] : (referenceAudioUrls || []).filter((u) => typeof u === "string" && u.trim().length > 0).slice(0, 3)
 
-  // 构建 Kie.ai Kling 3.0 请求体
+  // Kling 要求：提供了素材就必须在 prompt 里用 @ 引用，否则报参数错误；缺引用时自动追加
+  const hasImageMention = /@image_\d+/i.test(enhancedPrompt)
+  const hasVideoMention = /@video_\d+/i.test(enhancedPrompt)
+  const mentionParts: string[] = []
+  if (imageUrls.length > 0 && !hasImageMention) {
+    mentionParts.push(imageUrls.map((_, i) => `@image_${i + 1}`).join(" "))
+  }
+  if (refVideoUrls.length > 0 && !hasVideoMention) {
+    mentionParts.push(refVideoUrls.map((_, i) => `@video_${i + 1}`).join(" "))
+  }
+  const voices = refAudioUrls.map((url, i) => ({ name: `Voice_${i + 1}`, audio_url: url }))
+  if (voices.length > 0 && !voices.some((v) => enhancedPrompt.includes(`@${v.name}`))) {
+    mentionParts.push(voices.map((v) => `@${v.name}`).join(" "))
+  }
+  if (mentionParts.length > 0) {
+    enhancedPrompt = `${enhancedPrompt} ${mentionParts.join(" ")}`
+  }
+
+  // 构建 Kie.ai Kling 请求体
   const kieRequestBody: any = {
-    model: "kling-3.0/video",
+    model: kieModel,
     input: {
       prompt: enhancedPrompt,
-      image_urls: hasFirstLastFrame 
-        ? [imageUrl, lastFrameUrl]  // 首尾帧模式：首帧 + 尾帧
-        : [imageUrl],               // 普通模式：首帧图片
       duration: durationParam,
+      resolution: "720p",
       aspect_ratio: aspectRatioParam,
-      mode: "std",
-      sound: true,
-      multi_shots: false,  // false = 首尾帧模式
     }
+  }
+  if (imageUrls.length > 0) {
+    kieRequestBody.input.image_urls = imageUrls
+  }
+  if (refVideoUrls.length > 0) {
+    kieRequestBody.input.video_urls = refVideoUrls
+    kieRequestBody.input.keep_original_sound = false
+  }
+  if (voices.length > 0) {
+    kieRequestBody.input.voices = voices
   }
 
   // 配置 webhook（环境变量优先，支持前端覆盖）
@@ -1997,19 +2123,20 @@ async function generateWithKling(
     kieRequestBody.callBackUrl = finalWebhookUrl
   }
 
-  // Kling 图生视频暂不支持 webhook，使用轮询模式
-  console.log('[generate-story-video] [Kling 3.0] 创建视频任务:', {
+  // Kling 使用 webhook 或轮询
+  console.log(`[generate-story-video] [${modelLabel}] 创建视频任务:`, {
     imageUrl: imageUrl.substring(0, 50) + '...',
-    lastFrameUrl: hasFirstLastFrame ? lastFrameUrl.substring(0, 50) + '...' : 'none',
-    hasFirstLastFrame,
-    promptLength: prompt.length,
+    imageCount: imageUrls.length,
+    videoCount: refVideoUrls.length,
+    voiceCount: voices.length,
+    promptLength: enhancedPrompt.length,
     aspectRatio: aspectRatioParam,
     duration: durationParam,
     videoStyle,
     useWebhook: !!finalWebhookUrl
   })
 
-  // 调用 Kie.ai Kling 3.0 API
+  // 调用 Kie.ai Kling API
   const response = await fetch(KIE_KLING_API_URL, {
     method: 'POST',
     headers: {
@@ -2022,7 +2149,7 @@ async function generateWithKling(
   const responseText = await response.text()
 
   if (!response.ok) {
-    console.error('[generate-story-video] [Kling 3.0] API error:', response.status, responseText)
+    console.error(`[generate-story-video] [${modelLabel}] API error:`, response.status, responseText)
     return { success: false, error: `API error: ${response.status}` }
   }
 
@@ -2030,35 +2157,34 @@ async function generateWithKling(
   try {
     data = JSON.parse(responseText)
   } catch (e) {
-    console.error('[generate-story-video] [Kling 3.0] 解析响应失败:', responseText)
+    console.error(`[generate-story-video] [${modelLabel}] 解析响应失败:`, responseText)
     return { success: false, error: "Invalid API response" }
   }
 
-  console.log('[generate-story-video] [Kling 3.0] API 响应:', data)
+  console.log(`[generate-story-video] [${modelLabel}] API 响应:`, data)
 
   if (data.code !== 200) {
-    console.error('[generate-story-video] [Kling 3.0] 生成失败:', data.msg)
+    console.error(`[generate-story-video] [${modelLabel}] 生成失败:`, data.msg)
     return { success: false, error: data.msg || "Video generation failed" }
   }
 
   const taskId = data.data?.taskId
   if (!taskId) {
-    console.error('[generate-story-video] [Kling 3.0] 未返回 taskId:', data)
+    console.error(`[generate-story-video] [${modelLabel}] 未返回 taskId:`, data)
     return { success: false, error: "No task ID returned" }
   }
 
-  console.log('[generate-story-video] [Kling 3.0] 任务创建成功:', { taskId })
+  console.log(`[generate-story-video] [${modelLabel}] 任务创建成功:`, { taskId })
 
   // 存储任务映射（用于 webhook 回调时扣除积分）
   if (userId) {
-    const durationSeconds = parseInt(durationParam, 10)
-    const pointsAmount = durationSeconds * 2
+    const pointsAmount = Math.round(durationParam * pointsPerSecond)
     try {
       await db.insert(aiGenerationTasks).values({
         id: uuidv4(),
         taskId: taskId,
         userId: userId,
-        taskType: 'kling_3_0_video',
+        taskType: taskTypeValue,
         pointsAmount: pointsAmount,
         pointsDeducted: false,
         status: 'pending',
@@ -2068,9 +2194,9 @@ async function generateWithKling(
         versionGroupId: versionGroupId || null,
         newVersionId: null,
       })
-      console.log('[generate-story-video] [Kling 3.0] 任务映射已存储:', { taskId, userId, pointsAmount, projectId, sceneIndex, sceneId, versionId, versionGroupId })
+      console.log(`[generate-story-video] [${modelLabel}] 任务映射已存储:`, { taskId, userId, pointsAmount, projectId, sceneIndex, sceneId, versionId, versionGroupId })
     } catch (error) {
-      console.error('[generate-story-video] [Kling 3.0] 存储任务映射失败:', error)
+      console.error(`[generate-story-video] [${modelLabel}] 存储任务映射失败:`, error)
       throw error
     }
   }
@@ -2081,7 +2207,7 @@ async function generateWithKling(
   }
 
   // 轮询模式
-  const result = await pollJobVideoStatus(taskId, KIE_KLING_DETAIL_URL, 'Kling 3.0')
+  const result = await pollJobVideoStatus(taskId, KIE_KLING_DETAIL_URL, modelLabel)
   if (userId && result.success && result.videoUrl) await saveSceneVideo(taskId, result.videoUrl)
   return result
 }
@@ -2196,17 +2322,13 @@ export async function POST(request: NextRequest) {
         const seconds = getDurationSeconds(duration)
         const videoModel = s.videoModel || body.videoModel
         const videoStyle = s.videoStyle || body.videoStyle
-        const effectiveModel = ['seedance25', 'seedance2Fast', 'seedance2Mini', 'seedance2', 'kling3', 'veo31Fast', 'veo31Lite', 'veo31Quality', 'wan30', 'wan30Prime', 'geminiOmni', 'minimaxH3'].includes(videoModel || '') ? videoModel : null
+        const effectiveModel = ['seedance25', 'seedance25Flash', 'seedance2Fast', 'seedance2Mini', 'seedance2', 'kling3', 'kling4Flash', 'veo31Fast', 'veo31Lite', 'veo31Quality', 'wan30', 'wan30Prime', 'geminiOmni', 'minimaxH3'].includes(videoModel || '') ? videoModel : null
         const styleFallback = !effectiveModel
           ? (videoStyle === 'anime' ? 'seedance2Fast' : (videoStyle === 'ads' ? 'seedance2' : (videoStyle && videoStyle !== 'auto' ? 'veo31Fast' : 'veo31Fast')))
           : null
         const routeTo = effectiveModel || styleFallback || 'veo31Fast'
-        // Seedance 2.5: 9积分/s, Seedance 2.0 Mini: 1.5积分/s, Veo 3.1 Lite/Gemini Omni: 1积分/s, Seedance 2.0/Veo 3.1 Quality/Wan 3.0: 3积分/s, Wan 3.0 Prime: 4积分/s, HappyHorse: 2积分/s, MiniMax H3: 2.5积分/s, 其他: 2积分/s
-        const pps = routeTo === 'seedance25'
-          ? 9
-          : (routeTo === 'seedance2Mini'
-            ? 1.5
-            : (routeTo === 'seedance2' ? 3 : (routeTo === 'veo31Lite' ? 1 : (routeTo === 'veo31Quality' ? 3 : (routeTo === 'wan30' ? 3 : (routeTo === 'wan30Prime' ? 4 : (routeTo === 'happyHorse' ? 2 : (routeTo === 'geminiOmni' ? 1 : (routeTo === 'minimaxH3' ? 2.5 : 2)))))))))
+        // Seedance 2.5 Flash: 6积分/s, Seedance 2.5: 9积分/s, Kling 4.0: 4积分/s, Kling 4.0 Flash: 3积分/s, Seedance 2.0 Mini: 1.5积分/s, Veo 3.1 Lite: 1积分/s, Gemini Omni 1.2 Flash: 2积分/s, Seedance 2.0/Veo 3.1 Quality/Wan 3.0: 3积分/s, Wan 3.0 Prime: 4积分/s, HappyHorse: 2积分/s, MiniMax H3: 2.5积分/s, 其他: 2积分/s
+        const pps = routeTo === 'seedance25Flash' ? 6 : routeTo === 'seedance25' ? 9 : routeTo === 'kling3' ? 4 : routeTo === 'kling4Flash' ? 3 : routeTo === 'seedance2Mini' ? 1.5 : routeTo === 'seedance2' ? 3 : routeTo === 'veo31Lite' ? 1 : routeTo === 'veo31Quality' ? 3 : routeTo === 'wan30' ? 3 : routeTo === 'wan30Prime' ? 4 : routeTo === 'happyHorse' ? 2 : routeTo === 'geminiOmni' ? 2 : routeTo === 'minimaxH3' ? 2.5 : 2
         totalRequiredPoints += seconds * pps
       }
 
@@ -2238,7 +2360,7 @@ export async function POST(request: NextRequest) {
         const duration = s.duration || '8s'
         const videoModel = s.videoModel || body.videoModel
         const videoStyle = s.videoStyle || body.videoStyle
-        const effectiveModel = ['seedance25', 'seedance2Fast', 'seedance2Mini', 'seedance2', 'kling3', 'veo31Fast', 'veo31Lite', 'veo31Quality', 'wan30', 'wan30Prime', 'geminiOmni', 'minimaxH3'].includes(videoModel || '') ? videoModel : null
+        const effectiveModel = ['seedance25', 'seedance25Flash', 'seedance2Fast', 'seedance2Mini', 'seedance2', 'kling3', 'kling4Flash', 'veo31Fast', 'veo31Lite', 'veo31Quality', 'wan30', 'wan30Prime', 'geminiOmni', 'minimaxH3'].includes(videoModel || '') ? videoModel : null
         const styleFallback = !effectiveModel
           ? (videoStyle === 'anime' ? 'seedance2Fast' : (videoStyle === 'ads' ? 'seedance2' : (videoStyle && videoStyle !== 'auto' ? 'veo31Fast' : 'veo31Fast')))
           : null
@@ -2246,10 +2368,12 @@ export async function POST(request: NextRequest) {
         const getModelName = (model: string) => {
           const names: Record<string, string> = {
             'seedance25': 'Seedance 2.5',
+            'seedance25Flash': 'Seedance 2.5 Flash',
             'seedance2Fast': 'Seedance 2.0 Fast',
             'seedance2Mini': 'Seedance 2.0 Mini',
             'seedance2': 'Seedance 2.0',
-            'kling3': 'Kling 3.0',
+            'kling3': 'Kling 4.0',
+            'kling4Flash': 'Kling 4.0 Flash',
             'wan30': 'Wan 3.0',
             'wan30Prime': 'Wan 3.0 Prime',
             'veo31Lite': 'Veo 3.1 Lite',
@@ -2257,7 +2381,7 @@ export async function POST(request: NextRequest) {
             'happyHorse': 'HappyHorse',
             'veo31Fast': 'Veo 3.1',
             'minimaxH3': 'MiniMax H3',
-            'geminiOmni': 'Gemini Omni'
+            'geminiOmni': 'Gemini Omni 1.2 Flash'
           }
           return names[model] || 'Veo 3.1'
         }
@@ -2269,12 +2393,25 @@ export async function POST(request: NextRequest) {
         const additionalImageUrls = s.additionalImageUrls || body.additionalImageUrls
         const generationType = s.generationType || body.generationType
 
-        // Seedance 2.0 多模态参考：支持 scene 级覆盖，否则使用 body 级
+        // 多模态参考：支持 scene 级覆盖，否则使用 body 级（Seedance 系列 + Kling 4.0）
         const sceneVideoUrls = s.videoUrls || body.videoUrls
         const sceneAudioUrls = s.audioUrls || body.audioUrls
 
-        // 非Veo模型（包括 Gemini Omni、Seedance 2.5）仍然需要 imageUrl
-        if ((routeTo === 'seedance25' || routeTo === 'seedance2Fast' || routeTo === 'seedance2Mini' || routeTo === 'seedance2' || routeTo === 'kling3' || routeTo === 'wan30' || routeTo === 'wan30Prime' || routeTo === 'happyHorse' || routeTo === 'geminiOmni' || routeTo === 'minimaxH3') && !imageUrl.trim()) {
+        // 非Veo模型仍然需要 imageUrl；Kling 4.0 / Flash 例外：有参考视频/额外图片时可不传分镜图（Flash 不支持独立音频，音频不计入参考）；Gemini Omni 1.2 Flash 支持纯文本/图片/单视频，音频直接拦截
+        const sceneHasKlingRef = (routeTo === 'kling3' || routeTo === 'kling4Flash') && ((sceneVideoUrls || []).length > 0 || (additionalImageUrls || []).length > 0 || (routeTo === 'kling3' && (sceneAudioUrls || []).length > 0))
+        if (routeTo === 'kling4Flash' && (sceneAudioUrls || []).length > 0) {
+          results.push({ sceneId, error: 'Kling 4.0 Flash 不支持独立音频参考' })
+          continue
+        }
+        if (routeTo === 'geminiOmni' && (sceneAudioUrls || []).length > 0) {
+          results.push({ sceneId, error: 'Gemini Omni 1.2 Flash 不支持音频输入' })
+          continue
+        }
+        if ((routeTo === 'seedance25' || routeTo === 'seedance25Flash' || routeTo === 'seedance2Fast' || routeTo === 'seedance2Mini' || routeTo === 'seedance2' || routeTo === 'wan30' || routeTo === 'wan30Prime' || routeTo === 'happyHorse' || routeTo === 'minimaxH3') && !imageUrl.trim()) {
+          results.push({ sceneId, error: 'Missing imageUrl' })
+          continue
+        }
+        if ((routeTo === 'kling3' || routeTo === 'kling4Flash') && !imageUrl.trim() && !sceneHasKlingRef) {
           results.push({ sceneId, error: 'Missing imageUrl' })
           continue
         }
@@ -2325,31 +2462,29 @@ export async function POST(request: NextRequest) {
     const sceneIndex = body.sceneIndex
     const sceneId = body.sceneId
     const durationSeconds = getDurationSeconds(duration)
-    const effectiveModel = ['seedance25', 'seedance2Fast', 'seedance2Mini', 'seedance2', 'kling3', 'veo31Fast', 'veo31Lite', 'veo31Quality', 'happyHorse', 'wan30', 'wan30Prime', 'geminiOmni', 'minimaxH3'].includes(videoModel || '') ? videoModel : null
+    const effectiveModel = ['seedance25', 'seedance25Flash', 'seedance2Fast', 'seedance2Mini', 'seedance2', 'kling3', 'kling4Flash', 'veo31Fast', 'veo31Lite', 'veo31Quality', 'happyHorse', 'wan30', 'wan30Prime', 'geminiOmni', 'minimaxH3'].includes(videoModel || '') ? videoModel : null
     const styleFallback = !effectiveModel
       ? (videoStyle === 'anime' ? 'seedance2Fast' : (videoStyle === 'ads' ? 'seedance2' : (videoStyle && videoStyle !== 'auto' ? 'veo31Fast' : 'veo31Fast')))
       : null
     const routeTo = effectiveModel || styleFallback || 'veo31Fast'
-    // Seedance 2.5: 9积分/s, Seedance 2.0 Mini: 1.5积分/s, Veo 3.1 Lite/Gemini Omni: 1积分/s, Seedance 2.0/Veo 3.1 Quality/Wan 3.0: 3积分/s, Wan 3.0 Prime: 4积分/s, HappyHorse: 2积分/s, MiniMax H3: 2.5积分/s, 其他: 2积分/s
-    const pointsPerSecond = routeTo === 'seedance25'
-      ? 9
-      : (routeTo === 'seedance2Mini'
-        ? 1.5
-        : (routeTo === 'seedance2' ? 3 : (routeTo === 'veo31Lite' ? 1 : (routeTo === 'veo31Quality' ? 3 : (routeTo === 'wan30' ? 3 : (routeTo === 'wan30Prime' ? 4 : (routeTo === 'happyHorse' ? 2 : (routeTo === 'geminiOmni' ? 1 : (routeTo === 'minimaxH3' ? 2.5 : 2)))))))))
+    // Seedance 2.5 Flash: 6积分/s, Seedance 2.5: 9积分/s, Kling 4.0: 4积分/s, Kling 4.0 Flash: 3积分/s, Seedance 2.0 Mini: 1.5积分/s, Veo 3.1 Lite: 1积分/s, Gemini Omni 1.2 Flash: 2积分/s, Seedance 2.0/Veo 3.1 Quality/Wan 3.0: 3积分/s, Wan 3.0 Prime: 4积分/s, HappyHorse: 2积分/s, MiniMax H3: 2.5积分/s, 其他: 2积分/s
+    const pointsPerSecond = routeTo === 'seedance25Flash' ? 6 : routeTo === 'seedance25' ? 9 : routeTo === 'kling3' ? 4 : routeTo === 'kling4Flash' ? 3 : routeTo === 'seedance2Mini' ? 1.5 : routeTo === 'seedance2' ? 3 : routeTo === 'veo31Lite' ? 1 : routeTo === 'veo31Quality' ? 3 : routeTo === 'wan30' ? 3 : routeTo === 'wan30Prime' ? 4 : routeTo === 'happyHorse' ? 2 : routeTo === 'geminiOmni' ? 2 : routeTo === 'minimaxH3' ? 2.5 : 2
     const requiredPoints = Math.round(durationSeconds * pointsPerSecond)
     const getModelName = (model: string) => {
       const names: Record<string, string> = {
         'seedance25': 'Seedance 2.5',
+        'seedance25Flash': 'Seedance 2.5 Flash',
         'seedance2Fast': 'Seedance 2.0 Fast',
         'seedance2Mini': 'Seedance 2.0 Mini',
         'seedance2': 'Seedance 2.0',
-        'kling3': 'Kling 3.0',
+        'kling3': 'Kling 4.0',
+        'kling4Flash': 'Kling 4.0 Flash',
         'wan30': 'Wan 3.0',
             'wan30Prime': 'Wan 3.0 Prime',
         'veo31Lite': 'Veo 3.1 Lite',
         'veo31Quality': 'Veo 3.1 Quality',
         'happyHorse': 'HappyHorse',
-        'geminiOmni': 'Gemini Omni',
+        'geminiOmni': 'Gemini Omni 1.2 Flash',
         'veo31Fast': 'Veo 3.1',
         'minimaxH3': 'MiniMax H3'
       }
@@ -2371,11 +2506,24 @@ export async function POST(request: NextRequest) {
       versionGroupId
     })
 
-    // 非Veo模型需要 imageUrl（Seedance, Kling, Wan 都基于图片生成视频）
+    // 非Veo模型需要 imageUrl（Seedance, Wan 都基于图片生成视频；Kling 4.0 / Flash 无素材时可纯文本生成，有分镜图时优先用图；Gemini Omni 1.2 Flash 支持纯文本/图片/单视频）
     const isVeoModel = routeTo === 'veo31Fast' || routeTo === 'veo31Lite' || routeTo === 'veo31Quality'
-    if (!isVeoModel && (!imageUrl || !imageUrl.trim())) {
+    const hasKlingRef = (routeTo === 'kling3' || routeTo === 'kling4Flash') && ((videoUrls || []).length > 0 || (additionalImageUrls || []).length > 0 || (routeTo === 'kling3' && (audioUrls || []).length > 0))
+    if (!isVeoModel && routeTo !== 'kling3' && routeTo !== 'kling4Flash' && routeTo !== 'geminiOmni' && (!imageUrl || !imageUrl.trim())) {
       return NextResponse.json(
         { error: `${modelName} 模式需要提供 imageUrl` },
+        { status: 400 }
+      )
+    }
+    if (routeTo === 'geminiOmni' && (audioUrls || []).length > 0) {
+      return NextResponse.json(
+        { error: 'Gemini Omni 1.2 Flash 不支持音频输入' },
+        { status: 400 }
+      )
+    }
+    if ((routeTo === 'kling3' || routeTo === 'kling4Flash') && (!imageUrl || !imageUrl.trim()) && !hasKlingRef) {
+      return NextResponse.json(
+        { error: `${modelName} 模式需要提供 imageUrl 或参考视频${routeTo === 'kling3' ? '/音频' : ''}` },
         { status: 400 }
       )
     }

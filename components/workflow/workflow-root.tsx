@@ -17,7 +17,7 @@ import {
   probeMediaUrl,
   validateVideoMeta,
   validateAudioMeta,
-  SEEDANCE_LIMITS,
+  getMediaLimits,
   type MediaMeta,
 } from "@/lib/media-validation"
 import { useTranslations } from "next-intl"
@@ -819,12 +819,12 @@ function WorkflowSession({
       return
     }
 
-    // 上传视频/音频时，强制只能使用 seedance2 / seedance2Fast / seedance2Mini（前端检测，后端不重复）
+    // 上传视频/音频时，强制只能使用 seedance2 / seedance2Fast / seedance2Mini / seedance25 / seedance25Flash / kling3 / kling4Flash / geminiOmni（视频；geminiOmni/kling4Flash 不支持音频，由校验层拦截）
     const mediaItems = uploadingItems.filter(
       (it) => it.type === "video" || it.type === "audio",
     )
     const hasMedia = mediaItems.length > 0
-    if (hasMedia && videoModel !== "seedance2" && videoModel !== "seedance2Fast" && videoModel !== "seedance2Mini" && videoModel !== "seedance25") {
+    if (hasMedia && videoModel !== "seedance2" && videoModel !== "seedance2Fast" && videoModel !== "seedance2Mini" && videoModel !== "seedance25" && videoModel !== "seedance25Flash" && videoModel !== "kling3" && videoModel !== "kling4Flash" && videoModel !== "geminiOmni") {
       toast({
         title: t("videoModelMediaLockedTitle") || "模型不兼容",
         description: t("videoModelMediaLockedHint"),
@@ -836,9 +836,9 @@ function WorkflowSession({
       return
     }
 
-    // 上传视频/音频时，校验每个文件是否符合 Seedance 约束
+    // 上传视频/音频时，校验每个文件是否符合 Seedance/Kling 约束
     if (hasMedia) {
-      const mediaCheck = await validateSeedanceMedia(mediaItems, t)
+      const mediaCheck = await validateSeedanceMedia(mediaItems, t, videoModel)
       if (!mediaCheck.ok) {
         setMediaValidationMessage(mediaCheck.message)
         setShowMediaValidationDialog(true)
@@ -3787,15 +3787,17 @@ function WorkflowSession({
   }
 
   /**
-   * 点击发送时校验已上传/上传中的视频/音频文件是否符合 Seedance 约束。
+   * 点击发送时校验已上传/上传中的视频/音频文件是否符合 Seedance/Kling 约束。
    * - 探测每个文件的元数据（时长/宽高/像素/帧率）
-   * - 校验数量上限与总时长
+   * - 校验数量上限与总时长（Kling 标准版：视频<=5/音频 voices<=3，视频 2-30s；Flash：视频<=5合计2-20s，不支持独立音频）
    * - 不通过返回失败原因，全部通过返回 ok
    */
   const validateSeedanceMedia = async (
     items: WorkflowUploadingItem[],
     t: (key: string, opts?: any) => string,
+    videoModel?: string,
   ): Promise<{ ok: true } | { ok: false; message: string }> => {
+    const LIMITS = getMediaLimits(videoModel)
     const probed: Array<{ item: WorkflowUploadingItem; meta: MediaMeta | null; err?: string }> = []
     for (const it of items) {
       const src = it.url || it.localUrl
@@ -3814,20 +3816,34 @@ function WorkflowSession({
     const videoItems = probed.filter((p) => p.item.type === "video")
     const audioItems = probed.filter((p) => p.item.type === "audio")
 
-    if (videoItems.length > SEEDANCE_LIMITS.video.maxCount) {
+    if (videoModel === "kling4Flash" && audioItems.length > 0) {
+      return {
+        ok: false,
+        message: t("videoModelMediaLockedTooltip"),
+      }
+    }
+
+    if (videoModel === "geminiOmni" && audioItems.length > 0) {
+      return {
+        ok: false,
+        message: t("videoModelMediaLockedTooltip"),
+      }
+    }
+
+    if (videoItems.length > LIMITS.video.maxCount) {
       return {
         ok: false,
         message: t("mediaValidationVideoCount", {
-          max: SEEDANCE_LIMITS.video.maxCount,
+          max: LIMITS.video.maxCount,
           got: videoItems.length,
         }),
       }
     }
-    if (audioItems.length > SEEDANCE_LIMITS.audio.maxCount) {
+    if (audioItems.length > LIMITS.audio.maxCount) {
       return {
         ok: false,
         message: t("mediaValidationAudioCount", {
-          max: SEEDANCE_LIMITS.audio.maxCount,
+          max: LIMITS.audio.maxCount,
           got: audioItems.length,
         }),
       }
@@ -3835,20 +3851,20 @@ function WorkflowSession({
 
     const totalVideoDur = videoItems.reduce((s, p) => s + (p.meta?.duration || 0), 0)
     const totalAudioDur = audioItems.reduce((s, p) => s + (p.meta?.duration || 0), 0)
-    if (totalVideoDur > SEEDANCE_LIMITS.video.maxTotalDuration + 0.01) {
+    if (totalVideoDur > LIMITS.video.maxTotalDuration + 0.01) {
       return {
         ok: false,
         message: t("mediaValidationVideoTotalDuration", {
-          max: SEEDANCE_LIMITS.video.maxTotalDuration,
+          max: LIMITS.video.maxTotalDuration,
           got: totalVideoDur.toFixed(1),
         }),
       }
     }
-    if (totalAudioDur > SEEDANCE_LIMITS.audio.maxTotalDuration + 0.01) {
+    if (totalAudioDur > LIMITS.audio.maxTotalDuration + 0.01) {
       return {
         ok: false,
         message: t("mediaValidationAudioTotalDuration", {
-          max: SEEDANCE_LIMITS.audio.maxTotalDuration,
+          max: LIMITS.audio.maxTotalDuration,
           got: totalAudioDur.toFixed(1),
         }),
       }
@@ -3863,9 +3879,9 @@ function WorkflowSession({
       }
       const err =
         p.item.type === "video"
-          ? validateVideoMeta(p.meta)
+          ? validateVideoMeta(p.meta, LIMITS)
           : p.item.type === "audio"
-          ? validateAudioMeta(p.meta)
+          ? validateAudioMeta(p.meta, LIMITS)
           : null
       if (err) {
         return {
@@ -3915,20 +3931,22 @@ function WorkflowSession({
   const [linkInput, setLinkInput] = useState("")
 
   // 视频模型映射
-  const [videoModel, setVideoModel] = useState<string>("auto") // auto/veo31Fast/veo31Lite/veo31Quality/geminiOmni/seedance25/seedance2Fast/seedance2Mini/seedance2/kling3/happyHorse/wan30/wan30Prime/minimaxH3
+  const [videoModel, setVideoModel] = useState<string>("auto") // auto/veo31Fast/veo31Lite/veo31Quality/geminiOmni/seedance25/seedance25Flash/seedance2Fast/seedance2Mini/seedance2/kling3/kling4Flash/happyHorse/wan30/wan30Prime/minimaxH3
   const [generationMode, setGenerationMode] = useState<string>("auto") // auto/first-last-frame
 
-  // 上传视频/音频时，强制只允许 seedance2 / seedance2Fast / seedance2Mini / seedance25；当前模型不兼容则自动切换
-  const hasMedia = uploadingItems.some(
-    (it) => it.type === "video" || it.type === "audio",
-  )
+  // 上传视频/音频时，强制只允许 seedance2 / seedance2Fast / seedance2Mini / seedance25 / seedance25Flash / kling3 / kling4Flash / geminiOmni（geminiOmni/kling4Flash 仅视频）；当前模型不兼容则自动切换
+  const hasVideo = uploadingItems.some((it) => it.type === "video")
+  const hasAudio = uploadingItems.some((it) => it.type === "audio")
+  const hasMedia = hasVideo || hasAudio
   useEffect(() => {
     if (hasMedia) {
-      if (videoModel !== "seedance2" && videoModel !== "seedance2Fast" && videoModel !== "seedance2Mini" && videoModel !== "seedance25") {
+      if (videoModel !== "seedance2" && videoModel !== "seedance2Fast" && videoModel !== "seedance2Mini" && videoModel !== "seedance25" && videoModel !== "seedance25Flash" && videoModel !== "kling3" && videoModel !== "kling4Flash" && videoModel !== "geminiOmni") {
+        setVideoModel("seedance25")
+      } else if (hasAudio && (videoModel === "geminiOmni" || videoModel === "kling4Flash")) {
         setVideoModel("seedance25")
       }
     }
-  }, [hasMedia])
+  }, [hasMedia, hasAudio])
 
   // 视频风格映射
   const [videoStyle, setVideoStyle] = useState<string>("auto")

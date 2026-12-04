@@ -48,17 +48,19 @@ export function ProjectDetail() {
   // 视频模型翻译 key 映射
   const videoModelMap: Record<string, string> = {
     auto: "videoModelAuto",
-    veo31Fast: "videoModelVeo31Fast",
-    veo31Lite: "videoModelVeo31Lite",
-    veo31Quality: "videoModelVeo31Quality",
     seedance25: "videoModelSeedance25",
+    seedance25Flash: "videoModelSeedance25Flash",
     seedance2Fast: "videoModelSeedance2Fast",
     seedance2Mini: "videoModelSeedance2Mini",
     seedance2: "videoModelSeedance2",
     kling3: "videoModelKling3",
-    happyHorse: "videoModelHappyHorse",
+    kling4Flash: "videoModelKling4Flash",
     wan30: "videoModelWan30",
     wan30Prime: "videoModelWan30Prime",
+    veo31Fast: "videoModelVeo31Fast",
+    veo31Lite: "videoModelVeo31Lite",
+    veo31Quality: "videoModelVeo31Quality",
+    happyHorse: "videoModelHappyHorse",
     minimaxH3: "videoModelMinimaxH3",
   }
 

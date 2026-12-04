@@ -191,10 +191,12 @@ export async function POST(request: NextRequest) {
     // 构建时长规则（根据 videoModel 优先，其次 videoStyle）
     // videoModel 决定模型，videoStyle 只用于 prompt 增强
     // videoModel === 'seedance25'       → Seedance 2.5      (9积分/s，4-30s 可变，audio on，720p)
+    // videoModel === 'seedance25Flash'  → Seedance 2.5 Flash (6积分/s，4-30s 可变，audio on，720p)
     // videoModel === 'seedance2Fast'   → Seedance 2.0 Fast (2积分/s，4-15s 可变，audio on，720p)
     // videoModel === 'seedance2Mini'   → Seedance 2.0 Mini (1.5积分/s，4-15s 可变，audio on，720p)
     // videoModel === 'seedance2'       → Seedance 2.0    (3积分/s，4-15s 可变，audio on，720p)
-    // videoModel === 'kling3'           → Kling 3.0        (2积分/s，3-15s 可变)
+    // videoModel === 'kling3'           → Kling 4.0        (4积分/s，3-30s 可变，支持图片/视频/音频参考)
+    // videoModel === 'kling4Flash'     → Kling 4.0 Flash  (3积分/s，3-20s 可变，支持图片/视频参考，不支持独立音频)
     // videoModel === 'wan30'            → Wan 3.0          (3积分/s，2-30s 可变，audio on，默认 720p，支持首尾帧)
     // videoModel === 'wan30Prime'       → Wan 3.0 Prime     (4积分/s，2-30s 可变，audio on，默认 720p，支持首尾帧)
     // videoModel === 'minimaxH3'        → MiniMax H3       (2.5积分/s，4-15s 可变，支持首尾帧，768p)
@@ -207,11 +209,12 @@ export async function POST(request: NextRequest) {
     //   anime -> seedance2Fast（2pts/s）, ads -> seedance2（3pts/s）, hollywood/其他 -> veo31Fast
     const effectiveModel = body.videoModel && body.videoModel !== 'auto' ? body.videoModel : null
     const isVeoStyle = effectiveModel?.startsWith('veo') || (!effectiveModel && (body.videoStyle === 'auto' || !body.videoStyle))
-    const isSeedance25Style = effectiveModel === 'seedance25'
+    const isSeedance25Style = effectiveModel === 'seedance25' || effectiveModel === 'seedance25Flash'
     const isSeedanceFastStyle = effectiveModel === 'seedance2Fast' || (!effectiveModel && body.videoStyle === 'anime')
     const isSeedance2Style = effectiveModel === 'seedance2' || (!effectiveModel && body.videoStyle === 'ads')
     const isSeedanceMiniStyle = effectiveModel === 'seedance2Mini'
-    const isKlingStyle = effectiveModel === 'kling3' || (!effectiveModel && body.videoStyle && body.videoStyle !== 'auto' && body.videoStyle !== 'anime' && body.videoStyle !== 'ads')
+    const isKlingStyle = effectiveModel === 'kling3' || effectiveModel === 'kling4Flash' || (!effectiveModel && body.videoStyle && body.videoStyle !== 'auto' && body.videoStyle !== 'anime' && body.videoStyle !== 'ads')
+    const isKlingFlashStyle = effectiveModel === 'kling4Flash'
     const isWanStyle = effectiveModel === 'wan30' || effectiveModel === 'wan30Prime'
     const isHappyHorseStyle = effectiveModel === 'happyHorse'
     const isGeminiOmniStyle = effectiveModel === 'geminiOmni'
@@ -227,8 +230,8 @@ export async function POST(request: NextRequest) {
 - If user specifies 60s total: design 7 or 8 scenes of 8s each (56s or 64s total). Prefer 8 scenes (64s total) for richer content.
 - ALWAYS use only 8s for each scene. The sum should be as close as possible to the target total, but individual scene durations must always remain 8s.`
       : isSeedance25Style
-      ? `IMPORTANT - Duration rules for Seedance 2.5:
-- Seedance 2.5 supports any integer duration from 4s to 30s per scene.
+      ? `IMPORTANT - Duration rules for Seedance 2.5 / Flash:
+- Seedance 2.5 / Flash supports any integer duration from 4s to 30s per scene.
 - Use shorter durations (4-8s) for quick transitions or establishing shots.
 - Use medium durations (9-15s) for standard dialogue/action scenes.
 - Use longer durations (16-30s) for major scenes, emotional beats, or complex action sequences.
@@ -299,15 +302,18 @@ export async function POST(request: NextRequest) {
 - If user specifies 60s total: design 5-8 scenes with variable durations (e.g., 15s+12s+10s+8s+8s+7s = 60s).
 - Design enough scenes so the total duration approaches the target. Use varied scene lengths naturally to match narrative pacing.`
       : isGeminiOmniStyle
-      ? `IMPORTANT - Duration rules for Gemini Omni:
-- Gemini Omni ONLY supports fixed durations: 4s, 6s, 8s, or 10s per scene. NO other durations are allowed.
-- User duration options: 'auto' (8-20s), 15s, 30s, or 60s.
-- If duration is 'auto', design 1-3 scenes, each 4s/6s/8s/10s long, with total duration between 8-24 seconds (prefer 8s or 16s if possible).
-- If user specifies 15s total: design 2 scenes of 8s each (16s total) - closest to 15s.
-- If user specifies 30s total: design 4 scenes of 8s each (32s total).
-- If user specifies 60s total: design 7-8 scenes of 8s each (56s or 64s total). Prefer 8 scenes (64s total).
-- IMPORTANT: First-last-frame mode is NOT supported for Gemini Omni. Do NOT suggest or use firstFramePrompt/lastFramePrompt in sceneVideoPrompt.
-- IMPORTANT: Round durations to nearest available option (4/6/8/10s). Each scene duration MUST be one of these four values.`
+      ? `IMPORTANT - Duration rules for Gemini Omni 1.2 Flash:
+- Gemini Omni 1.2 Flash supports any integer duration from 3s to 15s per scene (first-and-last-frame mode: 3-10s; video-edit mode follows input video, billing uses requested duration).
+- Use shorter durations (3-5s) for quick transitions or establishing shots.
+- Use medium durations (6-10s) for standard dialogue/action scenes.
+- Use longer durations (11-15s) for major scenes, emotional beats, or complex action sequences.
+- User duration options: 'auto' (15-30s), 15s, 30s, or 60s.
+- If duration is 'auto', design 2-4 scenes with variable durations (e.g., 10s+8s+5s = 23s).
+- If user specifies 15s total: design 1-2 scenes (e.g., 10s + 5s).
+- If user specifies 30s total: design 2-4 scenes with variable durations (e.g., 10s+8s+8s+4s = 30s).
+- If user specifies 60s total: design 4-8 scenes with variable durations (e.g., 15s+12s+10s+8s+8s+7s = 60s).
+- IMPORTANT: First-last-frame mode IS supported. Use firstFramePrompt/lastFramePrompt; with both frames duration must be 3-10s.
+- IMPORTANT: Video-edit mode (single input video) does not send duration; keep image+video quota in mind but duration design stays 3-15s for billing.`
       : isMinimaxH3Style
       ? `IMPORTANT - Duration rules for MiniMax H3:
 - MiniMax H3 supports any integer duration from 4s to 15s per scene.
@@ -321,16 +327,28 @@ export async function POST(request: NextRequest) {
 - If user specifies 60s total: design 5-8 scenes with variable durations (e.g., 15s+12s+10s+8s+8s+7s = 60s).
 - Design enough scenes so the total duration approaches the target. Use varied scene lengths naturally to match narrative pacing.
 - IMPORTANT: First-last-frame mode IS supported for MiniMax H3. Use firstFramePrompt/lastFramePrompt to define the first and last frames.`
-      : `IMPORTANT - Duration rules for Kling 3.0:
-- Kling 3.0 supports any integer duration from 3s to 15s per scene.
-- Use shorter durations (3-5s) for quick transitions or establishing shots.
-- Use medium durations (6-10s) for standard dialogue/action scenes.
-- Use longer durations (11-15s) for major scenes, emotional beats, or complex action sequences.
+      : isKlingFlashStyle
+      ? `IMPORTANT - Duration rules for Kling 4.0 Flash:
+- Kling 4.0 Flash supports any integer duration from 3s to 20s per scene (NOT 30s; the standard Kling 4.0 supports 3-30s).
+- Use shorter durations (3-8s) for quick transitions or establishing shots.
+- Use medium durations (9-15s) for standard dialogue/action scenes.
+- Use longer durations (16-20s) for major scenes, emotional beats, or complex action sequences.
+- User duration options: 'auto' (15-30s), 15s, 30s, or 60s.
+- If duration is 'auto', design 2-4 scenes with variable durations (e.g., 10s+8s+5s = 23s).
+- If user specifies 15s total: design 1-2 scenes (e.g., 10s + 5s).
+- If user specifies 30s total: design 2-3 scenes with variable durations (e.g., 15s+10s+5s or 12s+10s+8s).
+- If user specifies 60s total: design 3-6 scenes with variable durations (e.g., 20s+15s+10s+10s+5s = 60s).
+- Design enough scenes so the total duration approaches the target. Use varied scene lengths naturally to match narrative pacing.`
+      : `IMPORTANT - Duration rules for Kling 4.0:
+- Kling 4.0 supports any integer duration from 3s to 30s per scene.
+- Use shorter durations (3-8s) for quick transitions or establishing shots.
+- Use medium durations (9-15s) for standard dialogue/action scenes.
+- Use longer durations (16-30s) for major scenes, emotional beats, or complex action sequences.
 - User duration options: 'auto' (15-30s), 15s, 30s, or 60s.
 - If duration is 'auto', design 2-4 scenes with variable durations (e.g., 15s+10s+5s = 30s).
 - If user specifies 15s total: design 1-2 scenes (e.g., 10s + 5s).
 - If user specifies 30s total: design 2-3 scenes with variable durations (e.g., 15s+10s+5s or 12s+10s+8s).
-- If user specifies 60s total: design 4-6 scenes with variable durations (e.g., 15s+12s+10s+10s+8s).
+- If user specifies 60s total: design 3-5 scenes with variable durations (e.g., 30s+15s+10s+5s = 60s).
 - Design enough scenes so the total duration approaches the target. Use varied scene lengths naturally to match narrative pacing.`
 
     // 构建 chat completion 请求体（ZenMux 兼容 OpenAI Chat 接口）
@@ -400,7 +418,7 @@ scenes: an array where each item is an object with keys:
   - "id": integer index starting at 1
   - "title": short title for the scene
   - "description": detailed scene description (what happens, camera moves, mood). If the scene contains dialogue, include the dialogue and specify who speaks it. PRESERVE the original dialogue text and language exactly. Include how this scene connects to the previous/next scene.
-  - "duration": suggested duration in seconds (integer, 3-15 for Kling, 4-15 for Seedance, or 8 for Veo)
+  - "duration": suggested duration in seconds (integer, 3-15 for Kling, 3-20 for Kling 4.0 Flash, 3-30 for Kling 4.0, 4-15 for Seedance 2.0, 4-30 for Seedance 2.5 / Flash, 3-15 for Gemini Omni 1.2 Flash, or 8 for Veo)
   - "aspectRatio": recommended aspect ratio string (e.g., "16:9")
   - "firstFramePrompt": CONCISE prompt for the FIRST frame image (~30-50 words). Describe the visual state at the START of the scene: subject positioning, camera angle, lighting, mood, composition. Example: "A lone astronaut stands on Mars surface, wide shot, golden hour lighting, dust particles floating, epic scale"
   - "lastFramePrompt": CONCISE prompt for the LAST frame image (~30-50 words). Describe the visual state at the END of the scene: subject's final position, camera movement conclusion, lighting changes, mood. Example: "Astronaut raises hand to the sky, looking at approaching spacecraft, dust settling, warm light illuminating face"
@@ -651,9 +669,11 @@ OUTPUT: Return ONLY valid JSON with no text before or after it.`
 
     // 时长约束处理：
     // - Veo 风格：强制 8s（固定时长）
+    // - Seedance 2.5 / Flash 风格：裁剪到 4-30s
     // - Seedance 风格：裁剪到 4-15s
-    // - Gemini Omni 风格：只能是 4/6/8/10s
-    // - Kling/Wan/HappyHorse 风格：裁剪到 3-15s
+    // - Gemini Omni 1.2 Flash 风格：裁剪到 3-15s（首尾帧 3-10s 由调用层再收敛，视频改编不传 duration）
+    // - Kling 4.0 风格：裁剪到 3-30s
+    // - Wan 风格：裁剪到 2-30s；HappyHorse 风格：裁剪到 3-15s
     const applyDurationConstraint = (scenes: any[]): any[] => {
       if (!Array.isArray(scenes) || scenes.length === 0) return scenes
 
@@ -664,20 +684,31 @@ OUTPUT: Return ONLY valid JSON with no text before or after it.`
           duration: 8
         }))
       } else if (isGeminiOmniStyle) {
-        // Gemini Omni 风格：只能选择 4/6/8/10s
+        // Gemini Omni 1.2 Flash：裁剪到 3-15s（首尾帧 3-10s 由调用层再收敛，视频改编不传 duration）
         const nearestGeminiOmniDuration = (seconds: number) => {
-          const options = [4, 6, 8, 10]
-          if (isNaN(seconds)) return 8
-          const nearest = options.reduce((prev, curr) =>
-            Math.abs(curr - seconds) < Math.abs(prev - seconds) ? curr : prev
-          )
-          return nearest
+          if (isNaN(seconds) || seconds < 3) return 3
+          if (seconds > 15) return 15
+          return Math.round(seconds)
         }
         return scenes.map((s: any) => {
           const rawDuration = Number(s.duration) || 8
           return {
             ...s,
             duration: nearestGeminiOmniDuration(rawDuration)
+          }
+        })
+      } else if (isSeedance25Style) {
+        // Seedance 2.5 / Flash 风格：4-30s
+        const nearestSeedance25Duration = (seconds: number) => {
+          if (isNaN(seconds) || seconds < 4) return 4
+          if (seconds > 30) return 30
+          return seconds
+        }
+        return scenes.map((s: any) => {
+          const rawDuration = Number(s.duration) || 8
+          return {
+            ...s,
+            duration: nearestSeedance25Duration(rawDuration)
           }
         })
       } else if (isSeedanceFastStyle || isSeedance2Style) {
@@ -722,8 +753,36 @@ OUTPUT: Return ONLY valid JSON with no text before or after it.`
             duration: nearestWanDuration(rawDuration)
           }
         })
-      } else if (isKlingStyle || isHappyHorseStyle) {
-        // Kling/HappyHorse 风格：3-15s
+      } else if (isKlingStyle && !isKlingFlashStyle) {
+        // Kling 4.0 标准版风格：3-30s
+        const nearestKlingDuration = (seconds: number) => {
+          if (isNaN(seconds) || seconds < 3) return 3
+          if (seconds > 30) return 30
+          return seconds
+        }
+        return scenes.map((s: any) => {
+          const rawDuration = Number(s.duration) || 5
+          return {
+            ...s,
+            duration: nearestKlingDuration(rawDuration)
+          }
+        })
+      } else if (isKlingFlashStyle) {
+        // Kling 4.0 Flash 风格：3-20s
+        const nearestKlingFlashDuration = (seconds: number) => {
+          if (isNaN(seconds) || seconds < 3) return 3
+          if (seconds > 20) return 20
+          return seconds
+        }
+        return scenes.map((s: any) => {
+          const rawDuration = Number(s.duration) || 5
+          return {
+            ...s,
+            duration: nearestKlingFlashDuration(rawDuration)
+          }
+        })
+      } else if (isHappyHorseStyle) {
+        // HappyHorse 风格：3-15s
         const nearestKlingDuration = (seconds: number) => {
           if (isNaN(seconds) || seconds < 3) return 3
           if (seconds > 15) return 15
@@ -737,7 +796,7 @@ OUTPUT: Return ONLY valid JSON with no text before or after it.`
           }
         })
       } else {
-        // 默认 Kling 风格：3-15s
+        // 默认回退：3-15s
         const nearestKlingDuration = (seconds: number) => {
           if (isNaN(seconds) || seconds < 3) return 3
           if (seconds > 15) return 15
