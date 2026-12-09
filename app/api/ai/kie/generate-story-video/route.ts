@@ -8,7 +8,7 @@ import { aiGenerationTasks } from '@/lib/schema'
 import { v4 as uuidv4 } from 'uuid'
 
 /**
- * POST /api/ai/generate-story-video
+ * POST /api/ai/kie/generate-story-video
  *
  * Body (单个请求):
  * {

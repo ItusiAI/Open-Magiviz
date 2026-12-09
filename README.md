@@ -23,7 +23,7 @@
 
 # Magiviz
 
-Magiviz Logo
+<img src="public/logo.png" alt="Magiviz" width="180"/>
 
 **AI驱动的智能视频创作平台 | AI-Powered Intelligent Video Creation Platform**
 
@@ -61,14 +61,14 @@ Magiviz 是一款 AI 驱动的智能视频创作平台，让每个人都能轻�
 - **AI 剧情生成**：输入故事大纲，AI 自动生成详细的场景分解、角色设定、导演指令和对话
 - **自定义角色生成**：AI 根据文字描述生成风格一致的角色设计，支持自定义上传和重新生成
 - **分镜图生成**：自动生成高保真分镜图，包含构图、光影、氛围等细节
-- **多格式输出**：支持 16:9、9:16等多种画面比例
+- **多格式输出**：支持 16:9（横屏）与 9:16（竖屏）两种画面比例
 - **多模型支持**：集成 Veo、Kling、Seedance、Wan 等多个 AI 视频生成模型
 
 
 
 ### 🎬 核心五步工作流（详见 `components/workflow/`）
 
-工作流已从单体文件 `components/operate.tsx` 拆分到 `components/workflow/` 目录。实际生效的实现是 `components/workflow/workflow-root.tsx`（组件 `WorkflowRoot`），`app/[locale]/create/page.tsx` 直接引用它；`components/operate.tsx` 仅作为行为对照基准保留，后续修改都在 `components/workflow/` 下进行。
+工作流的实际实现位于 `components/workflow/` 目录，入口组件是 `components/workflow/workflow-root.tsx`（`WorkflowRoot`），由 `app/[locale]/create/page.tsx` 直接引用。所有修改都在 `components/workflow/` 下进行。
 
 #### 目录结构与职责
 
@@ -102,17 +102,17 @@ components/workflow/
                           ↓
         ┌─────────────────────────────────────────────┐
         │   步骤2：主角生成 (character) [并行]         │
-        │   /api/ai/generate-character-image          │
+        │   /api/ai/kie/generate-character-image      │
         └─────────────────────────────────────────────┘
                           ↓
         ┌─────────────────────────────────────────────┐
         │   步骤3：分镜图生成 (storyboard) [并行]      │
-        │   /api/ai/generate-storyboard-image         │
+        │   /api/ai/kie/generate-storyboard-image     │
         └─────────────────────────────────────────────┘
                           ↓
         ┌─────────────────────────────────────────────┐
         │   步骤4：剧情视频生成 (scenes) [并行]        │
-        │   /api/ai/generate-story-video              │
+        │   /api/ai/kie/generate-story-video          │
         └─────────────────────────────────────────────┘
                           ↓
         ┌─────────────────────────────────────────────┐
@@ -150,7 +150,7 @@ components/workflow/
 
 - 调用 `generateSceneVideoForScene`，基于分镜图生成每个场景的视频
 - 传递参数：`aspectRatio`、`duration`、`videoStyle`、`videoModel`
-- 多模态参考：上传的视频/音频会作为 `videoUrls` / `audioUrls` 传入（仅 Seedance 模型支持）
+- 多模态参考：上传的视频/音频会作为 `videoUrls` / `audioUrls` 传入，仅 Seedance 系列、Kling 4.0 / 4.0 Flash 与 Gemini Omni 1.2 Flash 兼容（`MEDIA_COMPATIBLE_MODELS`），其中 Kling 4.0 Flash 与 Gemini Omni 不接受独立音频
 - 首尾帧模式下，尾帧图作为 `additionalImageUrls` 传入
 - 实时更新：每完成一段视频立即显示
 
@@ -210,22 +210,29 @@ UI 面板提供完整的生成参数控制：
 
 | 参数   | 选项                                                                                                                                                          |
 | ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 视频模型 | auto / veo31Lite / veo31Fast / veo31Quality / geminiOmni / seedance25 / seedance2Fast / seedance2Mini / seedance2 / kling3 / happyHorse / wan30 / wan30Prime / minimaxH3 |
+| 视频模型 | auto / seedance25 / seedance25Flash / seedance2Fast / seedance2Mini / seedance2 / kling3 / kling4Flash / wan30 / wan30Prime / veo31Fast / veo31Lite / veo31Quality / geminiOmni / happyHorse / minimaxH3 |
 | 生成模式 | auto（普通）/ first-last-frame（首尾帧）                                                                                                                             |
 | 画面比例 | 16:9 / 9:16                                                                                                                                                 |
 | 时长   | auto / 15s / 30s / 60s                                                                                                                                      |
 | 视频风格 | auto / anime / hollywood / ads                                                                                                                              |
 
 
-**媒体兼容性自动锁定**：当用户上传了视频/音频时，自动锁定为 Seedance 模型（`seedance2` / `seedance2Fast` / `seedance2Mini` / `seedance25`），其他模型被禁用。
+**首尾帧模式限制**：`generationMode === 'first-last-frame'` 需要模型支持首尾帧，HappyHorse（`happyHorse`）会被禁用该模式（`FIRST_LAST_FRAME_UNSUPPORTED_MODELS`），其余模型均可使用。
 
-#### 媒体校验（`validateSeedanceMedia`）
+**媒体兼容性自动锁定**：当用户上传了视频/音频时，只允许 Seedance 系列（`seedance2` / `seedance2Fast` / `seedance2Mini` / `seedance25` / `seedance25Flash`）、Kling 4.0（`kling3`）、Kling 4.0 Flash（`kling4Flash`）与 Gemini Omni 1.2 Flash（`geminiOmni`），其余模型被禁用；其中 Kling 4.0 Flash 与 Gemini Omni 不接受独立音频。
 
-上传视频/音频后，自动调用 `probeMediaUrl` 探测元数据并校验：
+#### 媒体校验（`lib/media-validation.ts`）
 
-- 视频/音频数量 ≤ `SEEDANCE_LIMITS.video.maxCount` / `audio.maxCount`
-- 总时长 ≤ `maxTotalDuration`
-- 单个文件格式/尺寸符合 Seedance 限制
+上传视频/音频后，自动调用 `probeMediaUrl` 探测元数据，并按所选模型使用对应的限制表（`getMediaLimits()`）校验：
+
+| 模型族 | 视频数量 | 单文件上限 | 总时长 | 音频 |
+| --- | --- | --- | --- | --- |
+| Seedance 系列 | ≤ 3 | 50MB | ≤ 15s | ≤ 3 个、15MB、≤ 15s |
+| Kling 4.0 | ≤ 5 | 200MB | ≤ 150s | ≤ 3 个、15MB、≤ 90s |
+| Kling 4.0 Flash | ≤ 5 | 200MB | ≤ 20s | 不支持 |
+| Gemini Omni 1.2 Flash | ≤ 1 | 200MB | ≤ 15s | 不支持 |
+
+同时校验文件格式（视频 mp4/mov、音频 wav/mp3）、宽高比与单文件时长区间，不合规时弹出说明弹窗并提示升级套餐。
 
 
 
@@ -323,10 +330,10 @@ Magiviz 提供完整的项目生命周期管理体系，覆盖从创作、保存
 | `aspectRatio`               | 画面比例（16:9 / 9:16）                                  |
 | `duration`                  | 视频总时长（auto / 15s / 30s / 60s）                      |
 | `videoStyle`                | 视频风格（auto / anime / hollywood / ads）               |
-| `videoModel`                | 视频模型（auto / veo31Fast / seedance2 / kling3 等 12 种） |
+| `videoModel`                | 视频模型（auto / seedance25 / kling3 / veo31Fast 等 15 种） |
 | `generationMode`            | 生成模式（auto / first-last-frame）                      |
 | `currentStep`               | 当前所处步骤                                             |
-| `status`                    | 项目状态（completed / in_progress）                      |
+| `status`                    | 项目状态（数据库存 `draft` / `completed`，界面把未完成项显示为「进行中」）        |
 | `createdAt` / `completedAt` | 创建时间 / 完成时间                                        |
 | `versionGroupId`            | 当前激活版本组 ID                                         |
 | `version`                   | 当前激活版本号                                            |
@@ -429,7 +436,7 @@ Magiviz 实现了一套**双层版本控制**：
 - **视频素材**：项目生成的剧情视频片段、最终视频
 - **存储空间监控**：顶部展示已用/总配额/可用空间进度条（按订阅等级不同）
 - **引用追踪**：每个素材显示被哪些项目使用
-- **上传限额校验**：单文件 ≤ 订阅计划限制（Trial 50MB / Pro 100MB / Annual 无限制）
+- **上传限额校验**：单文件 ≤ 订阅计划限制（Free 10MB / Trial 50MB / Pro 100MB / Annual 500MB）
 - **存储校验**：上传前调用 `/api/library/storage` 预检查剩余空间
 
 
@@ -457,10 +464,11 @@ Magiviz 实现了一套**双层版本控制**：
 
 ### 💳 支付与积分系统
 
-- **订阅计划**：Trial（试用）、Pro（月付）、Annual（年付）三种方案
-- **积分购买**：灵活的积分充值系统，按量付费
-- **积分折扣**：订阅用户享受 67 折积分消耗优惠
-- **消费记录**：详细的积分使用历史和消费明细
+- **订阅计划**：Trial（试用）、Pro（月付）、Annual（年付）三种 Stripe 订阅，另有 Free 档位用于配额控制、Enterprise 档位用于商务洽谈
+- **积分购买**：Starter / Popular / Premium 三档积分套餐通过 Stripe Checkout 购买，**购买积分永不过期**
+- **积分折扣**：定价页对订阅用户展示「67 折积分消耗」权益文案；实际扣费按各模型的每秒单价结算——提交生成时把金额写入 `ai_generation_tasks.pointsAmount`，回调阶段在同一事务里扣除
+- **消费记录**：`pointsHistory` 表分别记录赠送积分与购买积分（`giftedPoints` / `purchasedPoints` 两套余额，订阅到期只清零赠送部分），控制台可查明细
+- **配额硬编码**：上传大小与存储空间按套餐在代码里硬编码（`app/api/library/storage/route.ts`、`app/api/upload/route.ts`、`components/library/upload-asset-dialog.tsx`）
 
 
 
@@ -504,31 +512,38 @@ Magiviz 实现了一套**双层版本控制**：
 
 ### 前端
 
-- **Next.js 15** - React 全栈框架
+- **Next.js 16**（App Router）- React 全栈框架
+- **React 19** - 组件模型
 - **TypeScript** - 类型安全
 - **Tailwind CSS** - 原子化 CSS 框架
 - **Radix UI** - 无障碍组件库
 - **next-intl** - 国际化解决方案
-- **Framer Motion** - 动画效果
+- **Motion**（`motion/react`）- 动画效果
 - **React Hook Form + Zod** - 表单管理与验证
-
+- **Recharts** - 后台数据图表
 
 
 ### 后端
 
 - **Next.js API Routes** - 服务端 API
-- **NextAuth.js** - 身份认证
+- **NextAuth.js v4** - 身份认证（邮箱密码 + Google/GitHub OAuth）
 - **Drizzle ORM** - 数据库 ORM
-- **PostgreSQL** - 关系型数据库
+- **Neon Serverless PostgreSQL** - 关系型数据库（`DATABASE_URL`）
 - **Stripe** - 支付处理
 - **Resend** - 邮件服务
-- **Pusher** - 实时推送
+- **Pusher** - 实时推送（任务完成通知）
+- **Trigger.dev** - 后台任务（素材搬运到 R2）
 
+
+### 存储
+
+- **Cloudflare R2** - 用户上传与生成素材的持久化存储（`R2_*` 环境变量）
 
 
 ### AI 服务
 
-- **Kie.ai** - 集成多个视频生成模型
+- **Kie.ai** - 集成 Veo 3.1、Seedance 2.0/2.5、Kling 4.0、Wan 3.0、MiniMax H3、Gemini Omni 1.2 Flash、HappyHorse 等视频模型
+- **FAL AI** - 剧情视频拼接为完整成片
 - **DeepSeek** - AI 剧情生成（`deepseek-flash`，OpenAI 兼容端点，关闭思考模式保证结构化 JSON 稳定）
 
 
@@ -539,18 +554,20 @@ Magiviz 实现了一套**双层版本控制**：
 
 ### 环境要求
 
-- Node.js 18+
-- PostgreSQL 数据库
+- Node.js 20+（Next.js 16 要求）
+- PostgreSQL 数据库（Neon 或自建）
 - Stripe 账户
 - Kie.ai API Key
+- DeepSeek API Key
+- Cloudflare R2 存储桶（可选，用于素材长期存储）
 
 
 
 ### 1. 克隆项目
 
 ```bash
-git clone <https://github.com/ItusiAI/Open-Magiviz>
-cd Magiviz
+git clone https://github.com/ItusiAI/Open-Magiviz.git
+cd Open-Magiviz
 ```
 
 
@@ -565,10 +582,10 @@ npm install
 
 ### 3. 配置环境变量
 
-复制 `.env.example` 到 `.env.local` 并配置以下环境变量：
+在项目根目录创建 `.env.local`（仓库的 `.gitignore` 忽略所有 `.env*` 文件，因此不提供 `.env.example`），并配置以下环境变量：
 
 ```env
-# 数据库
+# 数据库（Neon Serverless Postgres）
 DATABASE_URL="postgresql://..."
 
 # NextAuth
@@ -579,10 +596,68 @@ NEXTAUTH_SECRET="your-secret-key"
 STRIPE_SECRET_KEY="sk_..."
 NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY="pk_..."
 STRIPE_WEBHOOK_SECRET="whsec_..."
+STRIPE_TRIAL_PRICE_ID="price_..."
+STRIPE_PRO_PRICE_ID="price_..."
+STRIPE_ANNUAL_PRICE_ID="price_..."
+STRIPE_POINTS_STARTER_PRICE_ID="price_..."
+STRIPE_POINTS_POPULAR_PRICE_ID="price_..."
+STRIPE_POINTS_PREMIUM_PRICE_ID="price_..."
+
+# OAuth
+GOOGLE_CLIENT_ID="..."
+GOOGLE_CLIENT_SECRET="..."
+GITHUB_ID="..."
+GITHUB_SECRET="..."
 
 # AI 服务
 KIE_API_KEY="your-kie-api-key"
+KIE_WEBHOOK_URL="https://your-domain/api/ai/kie/webhook"
+KIE_VEO_WEBHOOK_URL="https://your-domain/api/ai/kie/veo-webhook"
+KIE_VIDEO_WEBHOOK_URL="https://your-domain/api/ai/kie/video-webhook"
+KIE_WEBHOOK_HMAC_KEY="..."          # 图片类回调签名密钥
+KIE_VEO_WEBHOOK_HMAC_KEY="..."      # Veo 视频回调签名密钥
 DEEPSEEK_API_KEY="your-deepseek-api-key"
+DEEPSEEK_BASE_URL="https://api.deepseek.com"   # 可选，OpenAI 兼容端点
+
+# FAL 合成
+FAL_KEY="your-fal-key"
+FAL_COMPOSE_WEBHOOK_URL="https://your-domain/api/ai/fal/compose-webhook"
+
+# Cloudflare R2 存储（可选）
+R2_ENDPOINT="https://<account>.r2.cloudflarestorage.com"
+R2_REGION="auto"
+R2_ACCESS_KEY="..."
+R2_SECRET_KEY="..."
+R2_BUCKET="..."
+R2_PUBLIC_URL="https://cdn.example.com"
+R2_PATH_PREFIX=""                   # 可选，自定义对象前缀
+
+# 实时推送
+PUSHER_APP_ID="..."
+PUSHER_KEY="..."
+PUSHER_SECRET="..."
+PUSHER_CLUSTER="..."
+NEXT_PUBLIC_PUSHER_KEY="..."
+NEXT_PUBLIC_PUSHER_CLUSTER="..."
+
+# 邮件
+RESEND_API_KEY="re_..."
+RESEND_FROM_EMAIL="Magiviz <noreply@example.com>"
+
+# 后台任务（Trigger.dev，素材搬运到 R2）
+TRIGGER_API_KEY="tr_..."
+TRIGGER_API_URL="https://api.trigger.dev"
+
+# SEO 与统计（可选）
+NEXT_PUBLIC_GA_ID="G-..."
+GOOGLE_SITE_VERIFICATION="..."
+BING_SITE_VERIFICATION="..."
+BAIDU_SITE_VERIFICATION="..."
+NEXT_PUBLIC_UMAMI_WEBSITE_ID="..."
+
+# 应用
+NEXT_PUBLIC_APP_URL="http://localhost:3000"
+NEXT_PUBLIC_BASE_URL="http://localhost:3000"
 ```
 
 
@@ -603,50 +678,88 @@ npm run dev
 
 访问 `http://localhost:3000`
 
+> 素材搬运到 R2 的后台任务由 Trigger.dev 执行，本地可用 `npm run trigger:dev` 调试，线上由 `.github/workflows/trigger-deploy.yml` 在 `main` 分支自动部署。
+
+### 常用脚本
+
+| 命令 | 说明 |
+| --- | --- |
+| `npm run dev` | 启动开发服务器（`http://localhost:3000`） |
+| `npm run build` / `npm start` | 生产构建与启动 |
+| `npm run lint` | ESLint 检查 |
+| `npm run db:push` | 直接把 `lib/schema.ts` 的表结构推到数据库 |
+| `npm run db:generate` / `npm run db:migrate` | 生成 / 执行 Drizzle 迁移 |
+| `npm run db:studio` | 打开 Drizzle Studio 可视化查库 |
+| `npm run trigger:dev` / `npm run trigger:deploy` | 本地调试 / 部署 Trigger.dev 任务 |
+
 ## 项目结构
 
 ```
 ├── app/
 │   ├── [locale]/                 # 国际化路由
 │   │   ├── page.tsx             # 首页
-│   │   ├── create/             # 创作页面
+│   │   ├── create/              # 创作页面
 │   │   ├── projects/            # 项目列表
 │   │   ├── library/             # 素材库
 │   │   ├── pricing/             # 价格页面
 │   │   ├── profile/             # 个人资料
+│   │   ├── dashboard/           # 控制台
 │   │   ├── auth/                # 认证页面
-│   │   └── admin/              # 管理后台
+│   │   ├── admin/               # 管理后台
+│   │   ├── newsletter/          # 邮件订阅
+│   │   └── privacy/ terms/      # 静态条款页
 │   └── api/
 │       ├── ai/                  # AI 相关 API
-│       │   ├── generate-story-details/   # 剧情生成
-│       │   ├── generate-story-video/     # 视频生成
-│       │   ├── generate-character-image/ # 主角生成
-│       │   ├── generate-storyboard-image/# 分镜图生成
-│       │   ├── fal/            # FAL 合成与回调
-│       │   └── kie/            # Kie.ai 生成与回调
+│       │   ├── generate-story-details/   # 剧情生成（DeepSeek）
+│       │   ├── kie/             # Kie.ai 生成与回调（主角/分镜/视频/webhook）
+│       │   ├── fal/             # FAL 合成与回调
+│       │   └── generate-scene-plot/      # 遗留的分镜脚本接口（当前前端未启用）
 │       ├── projects/            # 项目、版本数据、编辑接口
+│       ├── library/             # 素材库查询与上传
+│       ├── points/              # 积分与流水
+│       ├── referral/            # 推荐奖励
+│       ├── affiliate/           # 分销佣金与提现
 │       ├── stripe/              # 支付 API
+│       ├── user/                # 用户资料、订阅、积分、支付记录
 │       ├── admin/               # 管理 API
-│       └── auth/                # 认证 API
+│       ├── auth/                # 认证 API
+│       ├── upload/              # 工作流素材上传（直传 R2）
+│       └── newsletter/          # 邮件订阅 / 退订
 ├── components/
 │   ├── workflow/                # 创作工作流（实际生效实现）
 │   │   ├── workflow-root.tsx    # 根组件
 │   │   ├── workflow-context.tsx # 状态/动作契约
 │   │   ├── workflow-types.ts    # 五步产物类型
+│   │   ├── workflow-constants.ts# 模型/风格映射与媒体兼容模型
+│   │   ├── workflow-steps.ts    # 步骤元信息表
+│   │   ├── workflow-script-parser.ts # 宽松 JSON 解析
+│   │   ├── workflow-resume.ts   # 恢复进度判定
 │   │   ├── hooks/               # Pusher、生成器、流水线
 │   │   ├── steps/               # 五个步骤展示组件
 │   │   ├── panels/              # 输入面板、场景行、预览浮层
 │   │   └── dialogs/             # 各类弹窗
-│   ├── operate.tsx              # 旧版单体工作流（仅作对照保留）
 │   ├── project-detail.tsx       # 项目详情
+│   ├── projects-list.tsx        # 项目列表
 │   ├── sidebar.tsx              # 侧边栏
+│   ├── admin/                   # 管理后台
+│   ├── affiliate/ referral/     # 分销与推荐
+│   ├── auth/ dashboard/ library/ pricing/ profile/  # 各业务页面
+│   ├── providers/               # Session / Theme Provider
+│   ├── seo/ analytics.tsx       # 统计脚本注入
 │   ├── ui/                      # UI 组件库
 │   └── ...
+├── hooks/                       # 通用 Hook（useProject / useLibrary / useUserAssets）
 ├── lib/
-│   ├── auth.ts                  # 认证配置
-│   ├── db.ts                    # 数据库连接
+│   ├── auth.ts                  # 认证配置（NextAuth + Drizzle Adapter）
+│   ├── auth-utils.ts            # 当前用户 / 管理员判定
+│   ├── db.ts                    # 数据库连接（Neon）
 │   ├── schema.ts                # 数据模型
-│   ├── stripe.ts                # Stripe 配置
+│   ├── stripe.ts                # Stripe 配置与套餐/积分产品
+│   ├── points.ts                # 积分发放与流水
+│   ├── points-manager.ts        # 积分余额与明细
+│   ├── payments.ts              # 支付记录
+│   ├── referral.ts / affiliate.ts # 推荐与分销
+│   ├── media-validation.ts      # 视频/音频上传校验
 │   ├── versionMapper.ts         # 版本创建与目标版本解析
 │   ├── generation-callback.ts   # 回调写入 + 扣积分同事务
 │   ├── image-generation-result.ts # 图片结果落库
@@ -655,7 +768,21 @@ npm run dev
 │   ├── workflow-edit.ts         # 本地编辑的影响面计算
 │   ├── storyboard-restore.ts    # 分镜图历史格式归一化
 │   ├── version-asset-urls.ts    # 素材永久地址解析
+│   ├── latest-project-version.ts # 最新版本 JOIN
+│   ├── seo-config.ts            # SEO 配置
+│   ├── email.ts                 # 邮件发送
+│   ├── pusher.ts / pusher-client.ts / trigger.ts # 实时推送与后台任务
 │   └── ...
+├── i18n/
+│   └── request.js               # next-intl 请求配置
+├── middleware.ts                # next-intl 语言路由中间件
+├── trigger/
+│   └── migrate-assets.ts        # 素材搬运到 R2 的 Trigger.dev 任务
+├── drizzle/                     # Drizzle 迁移文件
+├── drizzle.config.ts            # Drizzle Kit 配置
+├── trigger.config.ts            # Trigger.dev 配置
+├── next.config.mjs              # Next.js 配置
+├── tailwind.config.ts           # Tailwind 配置
 ├── messages/
 │   ├── en.json                  # 英文翻译
 │   └── zh.json                  # 中文翻译
@@ -671,14 +798,19 @@ npm run dev
 ### 订阅计划
 
 
-| 方案     | 价格      | 积分赠送 | 积分折扣 | 上传大小  | 存储空间  |
-| ------ | ------- | ---- | ---- | ----- | ----- |
-| Trial  | $19.9   | 200  | 67折  | 50MB  | 50GB  |
-| Pro    | $49.9/月 | 550  | 67折  | 100MB | 100GB |
-| Annual | $499/年  | 6600 | 67折  | 无限制   | 无限制   |
+| 方案     | 价格      | 周期  | 积分赠送 | 积分折扣 | 上传大小  | 存储空间  |
+| ------ | ------- | ---- | ---- | ---- | ----- | ----- |
+| Free    | $0     | —    | 0    | —    | 10MB | 1GB  |
+| Trial   | $19.9  | 7 天  | 200  | 67折  | 50MB | 50GB |
+| Pro     | $49.9/月 | 30 天  | 550  | 67折  | 100MB | 100GB |
+| Annual  | $499/年  | 365 天 | 6600 | 67折  | 500MB | 不限 |
+| Enterprise | 联系我们 | 定制 | 不限 | 定制 | 不限 | 不限 |
 
+> Trial 仅可购买一次，且 Pro / Annual 用户不能再购买 Trial；Annual 不能降级。
 
+> 上传大小 / 存储空间取自代码中的套餐配额：Free 10MB / 1GB，Trial 50MB / 50GB，Pro 100MB / 100GB，Annual 500MB / 不限（存储为 `-1` 表示无上限，上传以 500MB 作为实际上限）。
 
+> 「积分折扣」一列为定价页展示的权益文案，实际扣费按下节「积分消耗」的单价结算。
 
 ### 积分套餐
 
@@ -689,26 +821,37 @@ npm run dev
 | Popular | 500   | $50 |
 | Premium | 1,000 | $98 |
 
+### 积分获取途径
+
+- 订阅赠送：按上表随订阅发放（订阅到期时赠送积分清零，购买积分永不过期）
+- 每日登录：+10 积分
+- 推荐好友：+200 积分
+- 注册赠送：当前为 0（`POINTS_CONFIG.REGISTER_BONUS` 已关闭）
 
 
+### 积分消耗
 
-### 积分消耗示例
+视频按「每秒单价 × 视频时长」计费：
 
+| 模型                | 积分/秒 | 5秒  | 10秒  | 15秒  |
+| ----------------- | ---- | --- | ---- | ---- |
+| Seedance 2.5      | 9   | 45  | 90   | 135  |
+| Seedance 2.5 Flash | 6   | 30  | 60   | 90   |
+| Kling 4.0          | 4   | 20  | 40   | 60   |
+| Wan 3.0 Prime     | 4   | 20  | 40   | 60   |
+| Kling 4.0 Flash    | 3   | 15  | 30   | 45   |
+| Seedance 2.0      | 3   | 15  | 30   | 45   |
+| Veo 3.1 Quality   | 3   | 15  | 30   | 45   |
+| Wan 3.0           | 3   | 15  | 30   | 45   |
+| MiniMax H3        | 2.5 | 12.5 | 25  | 37.5 |
+| Seedance 2.0 Fast | 2   | 10  | 20   | 30   |
+| Veo 3.1 Fast      | 2   | 10  | 20   | 30   |
+| HappyHorse        | 2   | 10  | 20   | 30   |
+| Gemini Omni 1.2 Flash | 2 | 10 | 20 | 30 |
+| Seedance 2.0 Mini | 1.5 | 7.5 | 15  | 22.5 |
+| Veo 3.1 Lite      | 1   | 5   | 10   | 15   |
 
-| 模型                | 5秒视频 | 10秒视频 | 15秒视频 |
-| ----------------- | ---- | ----- | ----- |
-| Veo 3.1 Fast      | 10   | 20    | 30    |
-| Veo 3.1 Lite      | 5    | 10    | 15    |
-| Veo 3.1 Quality   | 15   | 30    | 45    |
-| Seedance 2.0 Fast | 10   | 20    | 30    |
-| Seedance 2.0 Mini | 7.5  | 15    | 22.5  |
-| Seedance 2.0      | 15   | 30    | 45    |
-| Kling 3.0         | 10   | 20    | 30    |
-| Wan 3.0           | 15   | 30    | 45    |
-| Wan 3.0 Prime     | 20   | 40    | 60    |
-| HappyHorse        | 10   | 20    | 30    |
-| Gemini Omni       | 5    | 10    | 15    |
-| MiniMax H3        | 12.5 | 25    | 37.5  |
+图片与剧情类消耗：生成剧情 1 积分、生成单个主角 1 积分、生成单张分镜图 1 积分；完整视频合成不额外扣费。
 
 
 
@@ -722,21 +865,77 @@ npm run dev
 ```typescript
 POST /api/ai/generate-story-details
 {
-  prompt: string,           // 故事大纲
-  duration?: number,        // 时长
-  aspectRatio?: string,     // 画面比例
-  videoStyle?: string,      // 视频风格
-  videoModel?: string,      // 视频模型
-  userImages?: string[]     // 参考图片
+  prompt: string,             // 故事大纲
+  maxTokens?: number,         // 生成长度（默认 65536）
+  temperature?: number,       // 采样温度
+  duration?: number | string, // 总时长
+  aspectRatio?: string,       // 画面比例
+  videoStyle?: string,        // 视频风格
+  videoModel?: string,        // 视频模型
+  projectId?: string,         // 写入已有项目
+  versionGroupId?: string,    // 版本组 ID
+  userImages?: string[]       // 参考图（会被视觉模型识别为角色图或场景图）
 }
 ```
 
+调用 DeepSeek（`deepseek-flash`，OpenAI 兼容端点，关闭思考模式）返回结构化剧情 JSON，成功扣 1 积分。
 
 
-### 视频生成
+
+### 主角图生成
 
 ```typescript
-POST /api/ai/generate-story-video
+POST /api/ai/kie/generate-character-image
+// 单个
+{
+  prompt: string,             // 主角提示词
+  aspectRatio?: string,       // 画面比例（默认 1:1）
+  referenceImage?: string,    // 参考图（有则走图生图）
+  projectId?, versionId?, versionGroupId?, itemId?, webhookUrl?
+}
+// 批量
+{
+  characters: [
+    { id: string, prompt: string, referenceImage?: string }
+  ]
+}
+```
+
+走 Kie.ai 的 GPT Image 2（`gpt-image-2-text-to-image` / `gpt-image-2-image-to-image`），默认 2K 分辨率。每个主角 1 积分。
+
+
+
+### 分镜图生成
+
+```typescript
+POST /api/ai/kie/generate-storyboard-image
+// 单个
+{
+  storyboardPrompt: string,          // 分镜提示词
+  aspectRatio: "16:9" | "9:16",      // 必填
+  resolution?: "2K" | "4K",          // 默认 2K
+  characterImages?: string[],        // 角色图，最多 6 张
+  referenceImage?: string,           // 场景参考图
+  firstFramePrompt?: string,         // 首帧提示词（首尾帧模式）
+  lastFramePrompt?: string,          // 尾帧提示词（首尾帧模式）
+  projectId?, versionId?, versionGroupId?, itemId?, webhookUrl?
+}
+// 批量
+{
+  scenes: [
+    { id: string, storyboardPrompt: string, aspectRatio: string, characterImages?: string[], ... }
+  ]
+}
+```
+
+每张图 1 积分；首尾帧模式下每个分镜生成 2 张（首帧 + 尾帧），共 2 积分。
+
+
+
+### 剧情视频生成
+
+```typescript
+POST /api/ai/kie/generate-story-video
 {
   imageUrl?: string,              // 分镜图 URL
   prompt: string,                 // 视频提示词
@@ -745,32 +944,86 @@ POST /api/ai/generate-story-video
   videoModel?: string,            // 视频模型
   videoStyle?: string,            // 视频风格
   additionalImageUrls?: string[], // 额外图片（尾帧等）
-  generationType?: string,        // 生成模式（仅 Veo）
-  videoUrls?: string[],          // 参考视频（仅 Seedance）
-  audioUrls?: string[]           // 参考音频（仅 Seedance）
+  generationType?: string,        // 生成模式（仅 Veo：FIRST_AND_LAST_FRAMES_2_VIDEO / REFERENCE_2_VIDEO）
+  videoUrls?: string[],           // 参考视频（Seedance / Kling / Gemini）
+  audioUrls?: string[],           // 参考音频（Seedance / Kling）
+  projectId?, versionId?, versionGroupId?, sceneIndex?, sceneId?, webhookUrl?
 }
 ```
 
+按 `videoModel` 路由到对应 Kie.ai 模型（Veo 走 `/veo/generate`，其余走 `jobs/createTask`），积分按「每秒单价 × 时长」在回调落库时扣除。
 
 
-### 批量视频生成
+
+### 批量剧情视频生成
 
 ```typescript
-POST /api/ai/generate-story-video
+POST /api/ai/kie/generate-story-video
 {
   scenes: [
     {
       id: string,
-      imageUrl: string,
+      imageUrl?: string,
       prompt: string,
-      aspectRatio?: string,
+      aspectRatio?: "16:9" | "9:16",
       duration?: string,
       videoModel?: string,
-      ...
+      videoStyle?: string,
+      additionalImageUrls?: string[],
+      generationType?: string
     }
   ]
 }
 ```
+
+批量模式会先汇总整批所需积分做余额校验，任一场景失败不影响其它场景回调落库。
+
+
+
+### 完整视频合成
+
+```typescript
+POST /api/ai/fal/compose-story-video
+{
+  tracks: [
+    {
+      id: string,                  // 轨道标识
+      type: "video" | "audio",     // 轨道类型
+      keyframes: [
+        { timestamp: number, duration: number, url: string }  // 毫秒
+      ]
+    }
+  ],
+  outputFormat?: { width?: number, height?: number, fps?: number }  // 默认 1920×1080@30
+}
+// 返回 { success, videoUrl, thumbnailUrl, requestId }
+```
+
+用 FAL FFmpeg API 把各段剧情视频拼成成片（视频轨 + 音频轨按时间轴对齐），合成本身不额外扣积分。
+
+
+
+### 生成回调（Kie.ai / FAL 回调地址）
+
+| 回调地址 | 用途 |
+| --- | --- |
+| `POST /api/ai/kie/webhook` | 主角图、分镜图结果 |
+| `POST /api/ai/kie/veo-webhook` | Veo 3.1 视频结果 |
+| `POST /api/ai/kie/video-webhook` | Kling / Seedance / Wan / HappyHorse / Gemini / MiniMax 视频结果 |
+| `POST /api/ai/fal/compose-webhook` | 完整视频合成结果 |
+
+回调使用 HMAC-SHA256 签名校验（`KIE_WEBHOOK_HMAC_KEY` / `KIE_VEO_WEBHOOK_HMAC_KEY`），落库与扣积分在同一事务内完成，重复回调不会重复扣费。
+
+
+
+### 生成结果直链
+
+```typescript
+POST /api/ai/kie/download-url
+{ url: string }   // Kie.ai 生成的图片 / 视频地址
+```
+
+换取 20 分钟有效的下载直链，用于素材一键导出。
 
 
 
@@ -802,6 +1055,23 @@ GET /api/library/all?page=1&limit=30&search=关键词&type=all|characters|storyb
 
 返回用户所有项目最新版本里的主角、分镜图、剧情视频与手动上传素材的统一列表，地址已替换为搬运后的永久链接。
 
+### 其他常用接口
+
+| 接口 | 用途 |
+| --- | --- |
+| `GET /api/projects` | 项目列表（分页、搜索、筛选） |
+| `GET /api/projects/:id` | 项目详情与当前步骤 |
+| `GET /api/projects/:id/data?version=` | 指定版本号的完整生成数据（用于恢复创作） |
+| `GET /api/library/storage` | 已用 / 总量 / 可用存储空间 |
+| `POST /api/library/upload`、`POST /api/upload` | 素材上传（直传 Cloudflare R2） |
+| `GET /api/points/history` | 积分流水 |
+| `GET /api/user/profile`、`/subscription`、`/points` | 用户资料、订阅状态、积分余额 |
+| `POST /api/stripe/checkout`、`/create-checkout-session` | 创建 Stripe Checkout 会话 |
+| `POST /api/stripe/webhook` | Stripe 事件回调（开通订阅、发放赠送积分） |
+| `POST /api/stripe/customer-portal` | Stripe 客户门户（管理订阅与账单） |
+| `GET /api/referral/stats`、`/records`、`/rewards` | 推荐关系与奖励记录 |
+| `GET /api/affiliate/stats`、`/earnings`、`/withdrawals` | 分销收益与提现记录 |
+
 
 
 ## 部署指南
@@ -814,6 +1084,11 @@ GET /api/library/all?page=1&limit=30&search=关键词&type=all|characters|storyb
 2. 在 Vercel 中导入项目
 3. 配置环境变量
 4. 部署完成
+
+> 部署后需要确认三件事：
+> - 回调地址可公网访问——`KIE_WEBHOOK_URL` / `KIE_VEO_WEBHOOK_URL` / `KIE_VIDEO_WEBHOOK_URL` / `FAL_COMPOSE_WEBHOOK_URL` 指向线上域名，否则生成结果无法回写
+> - 素材搬运任务由 Trigger.dev 承担，`.github/workflows/trigger-deploy.yml` 在 `main` 分支自动部署，需要 `TRIGGER_API_KEY` / `TRIGGER_API_URL`
+> - 配置 `R2_*` 后，生成的素材会由 `trigger/migrate-assets.ts` 异步搬运到自有存储并替换为永久地址
 
 
 
@@ -834,7 +1109,9 @@ STRIPE_WEBHOOK_SECRET
 STRIPE_TRIAL_PRICE_ID
 STRIPE_PRO_PRICE_ID
 STRIPE_ANNUAL_PRICE_ID
-STRIPE_POINTS_*
+STRIPE_POINTS_STARTER_PRICE_ID
+STRIPE_POINTS_POPULAR_PRICE_ID
+STRIPE_POINTS_PREMIUM_PRICE_ID
 
 # OAuth
 GOOGLE_CLIENT_ID
@@ -844,9 +1121,37 @@ GITHUB_SECRET
 
 # AI 服务
 KIE_API_KEY
+KIE_WEBHOOK_URL
 KIE_VEO_WEBHOOK_URL
 KIE_VIDEO_WEBHOOK_URL
+KIE_WEBHOOK_HMAC_KEY
+KIE_VEO_WEBHOOK_HMAC_KEY
 DEEPSEEK_API_KEY
+DEEPSEEK_BASE_URL
+
+# FAL 合成
+FAL_KEY
+FAL_COMPOSE_WEBHOOK_URL
+
+# 存储
+R2_ENDPOINT
+R2_REGION
+R2_ACCESS_KEY
+R2_SECRET_KEY
+R2_BUCKET
+R2_PUBLIC_URL
+
+# 实时推送
+PUSHER_APP_ID
+PUSHER_KEY
+PUSHER_SECRET
+PUSHER_CLUSTER
+NEXT_PUBLIC_PUSHER_KEY
+NEXT_PUBLIC_PUSHER_CLUSTER
+
+# 后台任务
+TRIGGER_API_KEY
+TRIGGER_API_URL
 
 # 邮件服务
 RESEND_API_KEY
@@ -854,26 +1159,30 @@ RESEND_FROM_EMAIL
 
 # 应用
 NEXT_PUBLIC_APP_URL
+NEXT_PUBLIC_BASE_URL
 ```
 
 
 
 ## 安全特性
 
-- **数据加密**：密码 bcrypt 加密
-- **会话管理**：JWT 令牌和安全会话
-- **CSRF 保护**：内置 CSRF 防护
-- **输入验证**：Zod 数据验证
-- **环境隔离**：敏感配置环境变量管理
+- **数据加密**：密码 bcrypt（cost 12）加密存储
+- **会话管理**：NextAuth JWT 会话，所有写接口先校验 `getServerSession`
+- **回调签名校验**：Kie.ai 回调使用 HMAC-SHA256 签名 + `timingSafeEqual` 恒定时间比较
+- **积分幂等**：任务表 `ai_generation_tasks` 记录扣费状态，重复回调不会重复扣费
+- **输入验证**：Zod 数据验证 + 接口参数手动校验
+- **环境隔离**：敏感配置环境变量管理，`.gitignore` 忽略所有 `.env*` 文件
+- **越权防护**：项目 / 素材接口校验资源归属，管理接口校验管理员角色
 
 
 
 ## SEO 优化
 
-- 多语言 SEO 元数据
-- 自动生成 sitemap.xml
-- JSON-LD 结构化数据
-- Open Graph 社交分享优化
+- 多语言 SEO 元数据（`generateMetadata` + `alternates.languages`）
+- 自动生成 sitemap.xml（含中英双语 `alternates`）
+- Open Graph / Twitter 社交分享卡片
+- 站长与搜索平台验证码配置（Google / Bing / Yandex / 百度）
+- 可选统计：Google Analytics、百度统计、Umami
 - 图片自动优化
 
 ---
@@ -909,7 +1218,7 @@ NEXT_PUBLIC_APP_URL
 
 # Magiviz
 
-Magiviz Logo
+<img src="public/logo.png" alt="Magiviz" width="180"/>
 
 **AI-Powered Intelligent Video Creation Platform**
 
@@ -947,14 +1256,14 @@ Creative Input → AI Script Generation → Character Design → Storyboard → 
 - **AI Script Generation**: Input a story outline and AI automatically generates detailed scene breakdowns, character settings, director instructions, and dialogue
 - **Custom Character Generation**: AI generates consistent character designs from text descriptions, with support for custom uploads and regeneration
 - **Storyboard Generation**: Automatically generates high-fidelity storyboards with composition, lighting, atmosphere, and other details
-- **Multi-format Output**: Supports 16:9, 9:16, and various other aspect ratios
+- **Multi-format Output**: Supports 16:9 (landscape) and 9:16 (portrait)
 - **Multi-model Support**: Integrates Veo, Kling, Seedance, Wan, and other AI video generation models
 
 
 
 ### 🎬 Core Five-Step Workflow (See `components/workflow/`)
 
-The workflow was split out of the monolithic `components/operate.tsx` into the `components/workflow/` directory. The implementation that actually runs is `components/workflow/workflow-root.tsx` (component `WorkflowRoot`), referenced directly by `app/[locale]/create/page.tsx`; `components/operate.tsx` is kept only as a behavioral reference, and all further changes belong under `components/workflow/`.
+The workflow implementation lives in `components/workflow/`. The entry component is `components/workflow/workflow-root.tsx` (`WorkflowRoot`), referenced directly by `app/[locale]/create/page.tsx`. All further changes belong under `components/workflow/`.
 
 #### Layout and Responsibilities
 
@@ -988,17 +1297,17 @@ Key design: state and actions are distributed through `WorkflowProvider` (`useWo
                           ↓
         ┌─────────────────────────────────────────────┐
         │   Step 2: Character Generation [Parallel]   │
-        │   /api/ai/generate-character-image          │
+        │   /api/ai/kie/generate-character-image      │
         └─────────────────────────────────────────────┘
                           ↓
         ┌─────────────────────────────────────────────┐
         │   Step 3: Storyboard Generation [Parallel]  │
-        │   /api/ai/generate-storyboard-image         │
+        │   /api/ai/kie/generate-storyboard-image     │
         └─────────────────────────────────────────────┘
                           ↓
         ┌─────────────────────────────────────────────┐
         │   Step 4: Scene Video Generation [Parallel] │
-        │   /api/ai/generate-story-video             │
+        │   /api/ai/kie/generate-story-video          │
         └─────────────────────────────────────────────┘
                           ↓
         ┌─────────────────────────────────────────────┐
@@ -1036,7 +1345,7 @@ Key design: state and actions are distributed through `WorkflowProvider` (`useWo
 
 - Calls `generateSceneVideoForScene` to generate videos for each scene based on storyboards
 - Parameters: `aspectRatio`, `duration`, `videoStyle`, `videoModel`
-- Multimodal reference: uploaded videos/audio passed as `videoUrls` / `audioUrls` (Seedance model only)
+- Multimodal reference: uploaded videos/audio passed as `videoUrls` / `audioUrls`, only compatible with the Seedance family, Kling 4.0 / 4.0 Flash and Gemini Omni 1.2 Flash (`MEDIA_COMPATIBLE_MODELS`); Kling 4.0 Flash and Gemini Omni do not accept standalone audio
 - In first-last frame mode, last frame image passed as `additionalImageUrls`
 - Real-time updates: each completed video immediately displays
 
@@ -1096,22 +1405,29 @@ The UI panel provides complete generation parameter controls:
 
 | Parameter | Options                                                                                                                                                          |
 | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Video Model | auto / veo31Lite / veo31Fast / veo31Quality / geminiOmni / seedance25 / seedance2Fast / seedance2Mini / seedance2 / kling3 / happyHorse / wan30 / wan30Prime / minimaxH3 |
+| Video Model | auto / seedance25 / seedance25Flash / seedance2Fast / seedance2Mini / seedance2 / kling3 / kling4Flash / wan30 / wan30Prime / veo31Fast / veo31Lite / veo31Quality / geminiOmni / happyHorse / minimaxH3 |
 | Generation Mode | auto (normal) / first-last-frame                                                                                                                                |
 | Aspect Ratio | 16:9 / 9:16                                                                                                                                                     |
 | Duration | auto / 15s / 30s / 60s                                                                                                                                          |
 | Video Style | auto / anime / hollywood / ads                                                                                                                                 |
 
 
-**Media Compatibility Auto-Lock**: When user uploads video/audio, automatically locks to Seedance model (`seedance2` / `seedance2Fast` / `seedance2Mini` / `seedance25`), other models are disabled.
+**First-Last Frame Restriction**: `generationMode === 'first-last-frame'` requires a model that supports it; HappyHorse (`happyHorse`) has the mode disabled (`FIRST_LAST_FRAME_UNSUPPORTED_MODELS`), every other model can use it.
 
-#### Media Validation (`validateSeedanceMedia`)
+**Media Compatibility Auto-Lock**: When the user uploads video/audio, only the Seedance family (`seedance2` / `seedance2Fast` / `seedance2Mini` / `seedance25` / `seedance25Flash`), Kling 4.0 (`kling3`), Kling 4.0 Flash (`kling4Flash`) and Gemini Omni 1.2 Flash (`geminiOmni`) remain selectable; all other models are disabled. Kling 4.0 Flash and Gemini Omni do not accept standalone audio.
 
-After uploading video/audio, automatically calls `probeMediaUrl` to probe metadata and validate:
+#### Media Validation (`lib/media-validation.ts`)
 
-- Video/audio count ≤ `SEEDANCE_LIMITS.video.maxCount` / `audio.maxCount`
-- Total duration ≤ `maxTotalDuration`
-- Individual file format/size meets Seedance limits
+After uploading video/audio, the app calls `probeMediaUrl` to inspect metadata and validates against the limit table of the selected model (`getMediaLimits()`):
+
+| Model family | Video count | Max file size | Total duration | Audio |
+| --- | --- | --- | --- | --- |
+| Seedance family | ≤ 3 | 50MB | ≤ 15s | ≤ 3 files, 15MB, ≤ 15s |
+| Kling 4.0 | ≤ 5 | 200MB | ≤ 150s | ≤ 3 files, 15MB, ≤ 90s |
+| Kling 4.0 Flash | ≤ 5 | 200MB | ≤ 20s | Not supported |
+| Gemini Omni 1.2 Flash | ≤ 1 | 200MB | ≤ 15s | Not supported |
+
+File format (video mp4/mov, audio wav/mp3), aspect ratio and per-file duration range are checked as well; violations show an explanatory dialog pointing to plan upgrades.
 
 
 
@@ -1207,10 +1523,10 @@ Each project automatically saves complete generation parameters for tracing and 
 | `aspectRatio` | Aspect ratio (16:9 / 9:16) |
 | `duration` | Total video duration (auto / 15s / 30s / 60s) |
 | `videoStyle` | Video style (auto / anime / hollywood / ads) |
-| `videoModel` | Video model (auto / veo31Fast / seedance2 / kling3, 12 models total) |
+| `videoModel` | Video model (auto / seedance25 / kling3 / veo31Fast, 15 models total) |
 | `generationMode` | Generation mode (auto / first-last-frame) |
 | `currentStep` | Current step |
-| `status` | Project status (completed / in_progress) |
+| `status` | Project status (stored as `draft` / `completed`; anything not completed is shown as "In Progress") |
 | `createdAt` / `completedAt` | Creation time / completion time |
 | `versionGroupId` | Current active version group ID |
 | `version` | Current active version number |
@@ -1311,7 +1627,7 @@ Independent asset management module for centralized management of all user-uploa
 - **Video Assets**: Project-generated scene video clips and final videos
 - **Storage Space Monitoring**: Top displays used/total quota/available space progress bar (varies by subscription tier)
 - **Reference Tracking**: Each asset shows which projects use it
-- **Upload Limit Validation**: Single file ≤ subscription plan limit (Trial 50MB / Pro 100MB / Annual unlimited)
+- **Upload Limit Validation**: Single file ≤ subscription plan limit (Free 10MB / Trial 50MB / Pro 100MB / Annual 500MB)
 - **Storage Validation**: Before upload, calls `/api/library/storage` to pre-check remaining space
 
 
@@ -1339,10 +1655,11 @@ Each asset in the detail page supports one-click download:
 
 ### 💳 Payment & Credits System
 
-- **Subscription Plans**: Trial, Pro (monthly), Annual (yearly)
-- **Credits Purchase**: Flexible credits top-up system, pay-per-use
-- **Credits Discount**: Subscribers enjoy 67% off credits consumption
-- **Usage Records**: Detailed credits usage history and consumption details
+- **Subscription Plans**: Trial, Pro (monthly) and Annual (yearly) Stripe plans, plus a Free tier for quota control and an Enterprise tier for sales
+- **Credits Purchase**: Three credit packages (Starter / Popular / Premium) sold through Stripe Checkout; **purchased credits never expire**
+- **Credits Discount**: The pricing page advertises "33% off credit consumption" for subscribers; actual charging uses each model's per-second price — the amount is written to `ai_generation_tasks.pointsAmount` when the generation is submitted and deducted in the same transaction when the callback arrives
+- **Usage Records**: `pointsHistory` tracks gifted and purchased credits separately (`giftedPoints` / `purchasedPoints`; only gifted credits are cleared when a subscription expires)
+- **Hard-coded Quotas**: Upload size and storage quota are hard-coded per plan (`app/api/library/storage/route.ts`, `app/api/upload/route.ts`, `components/library/upload-asset-dialog.tsx`)
 
 
 
@@ -1386,31 +1703,38 @@ Each asset in the detail page supports one-click download:
 
 ### Frontend
 
-- **Next.js 15** - React full-stack framework
+- **Next.js 16** (App Router) - React full-stack framework
+- **React 19** - Component model
 - **TypeScript** - Type safety
 - **Tailwind CSS** - Atomic CSS framework
 - **Radix UI** - Accessible component library
 - **next-intl** - Internationalization solution
-- **Framer Motion** - Animation effects
+- **Motion** (`motion/react`) - Animation effects
 - **React Hook Form + Zod** - Form management and validation
-
+- **Recharts** - Admin dashboard charts
 
 
 ### Backend
 
 - **Next.js API Routes** - Server-side API
-- **NextAuth.js** - Authentication
+- **NextAuth.js v4** - Authentication (email/password + Google/GitHub OAuth)
 - **Drizzle ORM** - Database ORM
-- **PostgreSQL** - Relational database
+- **Neon Serverless PostgreSQL** - Relational database (`DATABASE_URL`)
 - **Stripe** - Payment processing
 - **Resend** - Email service
-- **Pusher** - Real-time push
+- **Pusher** - Real-time push (task completion notifications)
+- **Trigger.dev** - Background jobs (migrating assets to R2)
 
+
+### Storage
+
+- **Cloudflare R2** - Durable storage for uploaded and generated assets (`R2_*` environment variables)
 
 
 ### AI Services
 
-- **Kie.ai** - Multiple video generation model integration
+- **Kie.ai** - Video generation across Veo 3.1, Seedance 2.0/2.5, Kling 4.0, Wan 3.0, MiniMax H3, Gemini Omni 1.2 Flash, HappyHorse and more
+- **FAL AI** - Splices scene videos into the final cut
 - **DeepSeek** - AI script generation (`deepseek-flash`, OpenAI-compatible endpoint, thinking disabled for stable structured JSON)
 
 
@@ -1421,18 +1745,20 @@ Each asset in the detail page supports one-click download:
 
 ### Requirements
 
-- Node.js 18+
-- PostgreSQL database
+- Node.js 20+ (required by Next.js 16)
+- PostgreSQL database (Neon or self-hosted)
 - Stripe account
 - Kie.ai API Key
+- DeepSeek API Key
+- Cloudflare R2 bucket (optional, for durable asset storage)
 
 
 
 ### 1. Clone Project
 
 ```bash
-git clone <https://github.com/ItusiAI/Open-Magiviz>
-cd Magiviz
+git clone https://github.com/ItusiAI/Open-Magiviz.git
+cd Open-Magiviz
 ```
 
 
@@ -1447,10 +1773,10 @@ npm install
 
 ### 3. Configure Environment Variables
 
-Copy `.env.example` to `.env.local` and configure the following environment variables:
+Create `.env.local` in the project root (the repository's `.gitignore` ignores every `.env*` file, so no `.env.example` is shipped) and configure the following environment variables:
 
 ```env
-# Database
+# Database (Neon Serverless Postgres)
 DATABASE_URL="postgresql://..."
 
 # NextAuth
@@ -1461,10 +1787,68 @@ NEXTAUTH_SECRET="your-secret-key"
 STRIPE_SECRET_KEY="sk_..."
 NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY="pk_..."
 STRIPE_WEBHOOK_SECRET="whsec_..."
+STRIPE_TRIAL_PRICE_ID="price_..."
+STRIPE_PRO_PRICE_ID="price_..."
+STRIPE_ANNUAL_PRICE_ID="price_..."
+STRIPE_POINTS_STARTER_PRICE_ID="price_..."
+STRIPE_POINTS_POPULAR_PRICE_ID="price_..."
+STRIPE_POINTS_PREMIUM_PRICE_ID="price_..."
+
+# OAuth
+GOOGLE_CLIENT_ID="..."
+GOOGLE_CLIENT_SECRET="..."
+GITHUB_ID="..."
+GITHUB_SECRET="..."
 
 # AI Services
 KIE_API_KEY="your-kie-api-key"
+KIE_WEBHOOK_URL="https://your-domain/api/ai/kie/webhook"
+KIE_VEO_WEBHOOK_URL="https://your-domain/api/ai/kie/veo-webhook"
+KIE_VIDEO_WEBHOOK_URL="https://your-domain/api/ai/kie/video-webhook"
+KIE_WEBHOOK_HMAC_KEY="..."          # HMAC key for image callbacks
+KIE_VEO_WEBHOOK_HMAC_KEY="..."      # HMAC key for Veo video callbacks
 DEEPSEEK_API_KEY="your-deepseek-api-key"
+DEEPSEEK_BASE_URL="https://api.deepseek.com"   # Optional, OpenAI-compatible endpoint
+
+# FAL composition
+FAL_KEY="your-fal-key"
+FAL_COMPOSE_WEBHOOK_URL="https://your-domain/api/ai/fal/compose-webhook"
+
+# Cloudflare R2 storage (optional)
+R2_ENDPOINT="https://<account>.r2.cloudflarestorage.com"
+R2_REGION="auto"
+R2_ACCESS_KEY="..."
+R2_SECRET_KEY="..."
+R2_BUCKET="..."
+R2_PUBLIC_URL="https://cdn.example.com"
+R2_PATH_PREFIX=""                   # Optional object key prefix
+
+# Real-time push
+PUSHER_APP_ID="..."
+PUSHER_KEY="..."
+PUSHER_SECRET="..."
+PUSHER_CLUSTER="..."
+NEXT_PUBLIC_PUSHER_KEY="..."
+NEXT_PUBLIC_PUSHER_CLUSTER="..."
+
+# Email
+RESEND_API_KEY="re_..."
+RESEND_FROM_EMAIL="Magiviz <noreply@example.com>"
+
+# Background jobs (Trigger.dev, migrates assets to R2)
+TRIGGER_API_KEY="tr_..."
+TRIGGER_API_URL="https://api.trigger.dev"
+
+# SEO and analytics (optional)
+NEXT_PUBLIC_GA_ID="G-..."
+GOOGLE_SITE_VERIFICATION="..."
+BING_SITE_VERIFICATION="..."
+BAIDU_SITE_VERIFICATION="..."
+NEXT_PUBLIC_UMAMI_WEBSITE_ID="..."
+
+# App
+NEXT_PUBLIC_APP_URL="http://localhost:3000"
+NEXT_PUBLIC_BASE_URL="http://localhost:3000"
 ```
 
 
@@ -1485,50 +1869,88 @@ npm run dev
 
 Visit `http://localhost:3000`
 
+> The background job that migrates assets to R2 runs on Trigger.dev. Use `npm run trigger:dev` locally; in production `.github/workflows/trigger-deploy.yml` deploys it automatically on pushes to `main`.
+
+### Common Scripts
+
+| Command | Description |
+| --- | --- |
+| `npm run dev` | Start the dev server (`http://localhost:3000`) |
+| `npm run build` / `npm start` | Production build and start |
+| `npm run lint` | ESLint check |
+| `npm run db:push` | Push the schema in `lib/schema.ts` straight to the database |
+| `npm run db:generate` / `npm run db:migrate` | Generate / apply Drizzle migrations |
+| `npm run db:studio` | Open Drizzle Studio to browse the data |
+| `npm run trigger:dev` / `npm run trigger:deploy` | Run / deploy the Trigger.dev jobs |
+
 ## Project Structure
 
 ```
 ├── app/
 │   ├── [locale]/                 # Internationalized routing
 │   │   ├── page.tsx             # Home page
-│   │   ├── create/             # Creation page
+│   │   ├── create/              # Creation page
 │   │   ├── projects/            # Project list
 │   │   ├── library/             # Asset library
 │   │   ├── pricing/             # Pricing page
 │   │   ├── profile/             # Profile
+│   │   ├── dashboard/           # Dashboard
 │   │   ├── auth/                # Auth pages
-│   │   └── admin/              # Admin dashboard
+│   │   ├── admin/               # Admin dashboard
+│   │   ├── newsletter/          # Newsletter
+│   │   └── privacy/ terms/      # Static legal pages
 │   └── api/
 │       ├── ai/                  # AI-related API
-│       │   ├── generate-story-details/   # Script generation
-│       │   ├── generate-story-video/     # Video generation
-│       │   ├── generate-character-image/ # Character generation
-│       │   ├── generate-storyboard-image/# Storyboard generation
-│       │   ├── fal/            # FAL composition and callbacks
-│       │   └── kie/            # Kie.ai generation and callbacks
+│       │   ├── generate-story-details/   # Script generation (DeepSeek)
+│       │   ├── kie/             # Kie.ai generation and webhooks (character/storyboard/video)
+│       │   ├── fal/             # FAL composition and webhook
+│       │   └── generate-scene-plot/      # Legacy scene-plot endpoint (not wired in the UI)
 │       ├── projects/            # Projects, version data, edit endpoint
+│       ├── library/             # Asset queries and uploads
+│       ├── points/              # Credits and history
+│       ├── referral/            # Referral rewards
+│       ├── affiliate/           # Distribution commissions and withdrawals
 │       ├── stripe/              # Payment API
+│       ├── user/                # Profile, subscription, credits, payment history
 │       ├── admin/               # Admin API
-│       └── auth/                # Auth API
+│       ├── auth/                # Auth API
+│       ├── upload/              # Workflow asset upload (direct to R2)
+│       └── newsletter/          # Newsletter subscribe / unsubscribe
 ├── components/
 │   ├── workflow/                # Creation workflow (actual implementation)
 │   │   ├── workflow-root.tsx    # Root component
 │   │   ├── workflow-context.tsx # State/action contract
 │   │   ├── workflow-types.ts    # Five step output types
+│   │   ├── workflow-constants.ts# Model/style maps and media-compatible models
+│   │   ├── workflow-steps.ts    # Step metadata table
+│   │   ├── workflow-script-parser.ts # Lenient JSON parsing
+│   │   ├── workflow-resume.ts   # Resume-progress detection
 │   │   ├── hooks/               # Pusher, generators, pipeline
 │   │   ├── steps/               # The five step views
 │   │   ├── panels/              # Input panel, scene rows, preview overlay
 │   │   └── dialogs/             # All dialogs
-│   ├── operate.tsx              # Legacy monolithic workflow (kept for reference)
 │   ├── project-detail.tsx       # Project detail
+│   ├── projects-list.tsx        # Project list
 │   ├── sidebar.tsx              # Sidebar
+│   ├── admin/                   # Admin dashboard
+│   ├── affiliate/ referral/     # Distribution and referral pages
+│   ├── auth/ dashboard/ library/ pricing/ profile/  # Product pages
+│   ├── providers/               # Session / Theme providers
+│   ├── seo/ analytics.tsx       # Analytics script injection
 │   ├── ui/                      # UI component library
 │   └── ...
+├── hooks/                       # Shared hooks (useProject / useLibrary / useUserAssets)
 ├── lib/
-│   ├── auth.ts                  # Auth configuration
-│   ├── db.ts                    # Database connection
+│   ├── auth.ts                  # Auth configuration (NextAuth + Drizzle adapter)
+│   ├── auth-utils.ts            # Current user / admin checks
+│   ├── db.ts                    # Database connection (Neon)
 │   ├── schema.ts                # Data models
-│   ├── stripe.ts                # Stripe configuration
+│   ├── stripe.ts                # Stripe configuration, plans and credit packages
+│   ├── points.ts                # Credit granting and ledger
+│   ├── points-manager.ts        # Credit balance and history
+│   ├── payments.ts              # Payment records
+│   ├── referral.ts / affiliate.ts # Referral and distribution
+│   ├── media-validation.ts      # Video/audio upload validation
 │   ├── versionMapper.ts         # Version creation and target version resolution
 │   ├── generation-callback.ts   # Callback write + point charge in one transaction
 │   ├── image-generation-result.ts # Image result persistence
@@ -1537,7 +1959,21 @@ Visit `http://localhost:3000`
 │   ├── workflow-edit.ts         # Impact analysis for local edits
 │   ├── storyboard-restore.ts    # Storyboard history format normalization
 │   ├── version-asset-urls.ts    # Permanent asset URL resolution
+│   ├── latest-project-version.ts # Latest-version join
+│   ├── seo-config.ts            # SEO configuration
+│   ├── email.ts                 # Email delivery
+│   ├── pusher.ts / pusher-client.ts / trigger.ts # Real-time push and background jobs
 │   └── ...
+├── i18n/
+│   └── request.js               # next-intl request configuration
+├── middleware.ts                # next-intl locale routing middleware
+├── trigger/
+│   └── migrate-assets.ts        # Trigger.dev job migrating assets to R2
+├── drizzle/                     # Drizzle migration files
+├── drizzle.config.ts            # Drizzle Kit configuration
+├── trigger.config.ts            # Trigger.dev configuration
+├── next.config.mjs              # Next.js configuration
+├── tailwind.config.ts           # Tailwind configuration
 ├── messages/
 │   ├── en.json                  # English translations
 │   └── zh.json                  # Chinese translations
@@ -1553,14 +1989,19 @@ Visit `http://localhost:3000`
 ### Subscription Plans
 
 
-| Plan | Price | Credits Included | Credits Discount | Max Upload | Storage |
-| ---- | ----- | ---------------- | ---------------- | ---------- | ------- |
-| Trial | $19.9 | 200 | 67% off | 50MB | 50GB |
-| Pro | $49.9/mo | 550 | 67% off | 100MB | 100GB |
-| Annual | $499/yr | 6600 | 67% off | Unlimited | Unlimited |
+| Plan | Price | Period | Credits Included | Credits Discount | Max Upload | Storage |
+| ---- | ----- | ------ | ---------------- | ---------------- | ---------- | ------- |
+| Free | $0 | — | 0 | — | 10MB | 1GB |
+| Trial | $19.9 | 7 days | 200 | 67% off | 50MB | 50GB |
+| Pro | $49.9/mo | 30 days | 550 | 67% off | 100MB | 100GB |
+| Annual | $499/yr | 365 days | 6600 | 67% off | 500MB | Unlimited |
+| Enterprise | Contact Sales | Custom | Unlimited | Custom | Unlimited | Unlimited |
 
+> Trial can only be purchased once, and Pro / Annual subscribers cannot buy a Trial. Annual cannot be downgraded.
 
+> Upload size / storage come from the quotas hard-coded in the code: Free 10MB / 1GB, Trial 50MB / 50GB, Pro 100MB / 100GB, Annual 500MB / unlimited (storage is `-1`; uploads use 500MB as the effective cap).
 
+> The "Credits Discount" column is the benefit advertised on the pricing page; actual charging follows the per-model rates listed under "Credits Consumption".
 
 ### Credits Packages
 
@@ -1571,26 +2012,37 @@ Visit `http://localhost:3000`
 | Popular | 500 | $50 |
 | Premium | 1,000 | $98 |
 
+### Earning Credits
+
+- Subscription gifts: granted with each plan above (gifted credits are cleared when the subscription expires; purchased credits never expire)
+- Daily login: +10 credits
+- Referring a friend: +200 credits
+- Registration bonus: currently 0 (`POINTS_CONFIG.REGISTER_BONUS` is disabled)
 
 
+### Credits Consumption
 
-### Credits Consumption Examples
+Video generation is billed as `points per second × video duration`:
 
+| Model | Points/s | 5s | 10s | 15s |
+| ----- | ---- | --- | ---- | ---- |
+| Seedance 2.5 | 9 | 45 | 90 | 135 |
+| Seedance 2.5 Flash | 6 | 30 | 60 | 90 |
+| Kling 4.0 | 4 | 20 | 40 | 60 |
+| Wan 3.0 Prime | 4 | 20 | 40 | 60 |
+| Kling 4.0 Flash | 3 | 15 | 30 | 45 |
+| Seedance 2.0 | 3 | 15 | 30 | 45 |
+| Veo 3.1 Quality | 3 | 15 | 30 | 45 |
+| Wan 3.0 | 3 | 15 | 30 | 45 |
+| MiniMax H3 | 2.5 | 12.5 | 25 | 37.5 |
+| Seedance 2.0 Fast | 2 | 10 | 20 | 30 |
+| Veo 3.1 Fast | 2 | 10 | 20 | 30 |
+| HappyHorse | 2 | 10 | 20 | 30 |
+| Gemini Omni 1.2 Flash | 2 | 10 | 20 | 30 |
+| Seedance 2.0 Mini | 1.5 | 7.5 | 15 | 22.5 |
+| Veo 3.1 Lite | 1 | 5 | 10 | 15 |
 
-| Model | 5s Video | 10s Video | 15s Video |
-| ----- | -------- | ---------- | ---------- |
-| Veo 3.1 Fast | 10 | 20 | 30 |
-| Veo 3.1 Lite | 5 | 10 | 15 |
-| Veo 3.1 Quality | 15 | 30 | 45 |
-| Seedance 2.0 Fast | 10 | 20 | 30 |
-| Seedance 2.0 Mini | 7.5 | 15 | 22.5 |
-| Seedance 2.0 | 15 | 30 | 45 |
-| Kling 3.0 | 10 | 20 | 30 |
-| Wan 3.0 | 15 | 30 | 45 |
-| Wan 3.0 Prime | 20 | 40 | 60 |
-| HappyHorse | 10 | 20 | 30 |
-| Gemini Omni | 5 | 10 | 15 |
-| MiniMax H3 | 12.5 | 25 | 37.5 |
+Image and script steps: 1 credit for the script, 1 credit per character image, 1 credit per storyboard image. Final video composition is free.
 
 
 
@@ -1604,21 +2056,77 @@ Visit `http://localhost:3000`
 ```typescript
 POST /api/ai/generate-story-details
 {
-  prompt: string,           // Story outline
-  duration?: number,        // Duration
-  aspectRatio?: string,     // Aspect ratio
-  videoStyle?: string,      // Video style
-  videoModel?: string,      // Video model
-  userImages?: string[]     // Reference images
+  prompt: string,             // Story outline
+  maxTokens?: number,         // Output length (default 65536)
+  temperature?: number,       // Sampling temperature
+  duration?: number | string, // Total duration
+  aspectRatio?: string,       // Aspect ratio
+  videoStyle?: string,        // Video style
+  videoModel?: string,        // Video model
+  projectId?: string,         // Write into an existing project
+  versionGroupId?: string,    // Version group ID
+  userImages?: string[]       // Reference images (classified as character/scene by the vision model)
 }
 ```
 
+Calls DeepSeek (`deepseek-flash`, OpenAI-compatible endpoint with thinking disabled) and returns the structured script JSON. Costs 1 credit on success.
 
 
-### Video Generation
+
+### Character Image Generation
 
 ```typescript
-POST /api/ai/generate-story-video
+POST /api/ai/kie/generate-character-image
+// Single
+{
+  prompt: string,             // Character prompt
+  aspectRatio?: string,       // Aspect ratio (default 1:1)
+  referenceImage?: string,    // Reference image (switches to image-to-image)
+  projectId?, versionId?, versionGroupId?, itemId?, webhookUrl?
+}
+// Batch
+{
+  characters: [
+    { id: string, prompt: string, referenceImage?: string }
+  ]
+}
+```
+
+Uses Kie.ai GPT Image 2 (`gpt-image-2-text-to-image` / `gpt-image-2-image-to-image`) at 2K resolution by default. 1 credit per character.
+
+
+
+### Storyboard Image Generation
+
+```typescript
+POST /api/ai/kie/generate-storyboard-image
+// Single
+{
+  storyboardPrompt: string,          // Storyboard prompt
+  aspectRatio: "16:9" | "9:16",      // Required
+  resolution?: "2K" | "4K",          // Default 2K
+  characterImages?: string[],        // Character images, up to 6
+  referenceImage?: string,           // Scene reference image
+  firstFramePrompt?: string,         // First-frame prompt (first-last frame mode)
+  lastFramePrompt?: string,          // Last-frame prompt (first-last frame mode)
+  projectId?, versionId?, versionGroupId?, itemId?, webhookUrl?
+}
+// Batch
+{
+  scenes: [
+    { id: string, storyboardPrompt: string, aspectRatio: string, characterImages?: string[], ... }
+  ]
+}
+```
+
+1 credit per image; in first-last frame mode each storyboard produces two images (first + last frame), 2 credits in total.
+
+
+
+### Scene Video Generation
+
+```typescript
+POST /api/ai/kie/generate-story-video
 {
   imageUrl?: string,              // Storyboard URL
   prompt: string,                 // Video prompt
@@ -1627,32 +2135,86 @@ POST /api/ai/generate-story-video
   videoModel?: string,            // Video model
   videoStyle?: string,            // Video style
   additionalImageUrls?: string[], // Additional images (last frame, etc.)
-  generationType?: string,        // Generation mode (Veo only)
-  videoUrls?: string[],          // Reference videos (Seedance only)
-  audioUrls?: string[]           // Reference audio (Seedance only)
+  generationType?: string,        // Generation mode (Veo only: FIRST_AND_LAST_FRAMES_2_VIDEO / REFERENCE_2_VIDEO)
+  videoUrls?: string[],           // Reference videos (Seedance / Kling / Gemini)
+  audioUrls?: string[],           // Reference audio (Seedance / Kling)
+  projectId?, versionId?, versionGroupId?, sceneIndex?, sceneId?, webhookUrl?
 }
 ```
 
+Routes to the matching Kie.ai model by `videoModel` (Veo uses `/veo/generate`, the others use `jobs/createTask`). Credits are charged as `points per second × duration` when the webhook persists the result.
 
 
-### Batch Video Generation
+
+### Batch Scene Video Generation
 
 ```typescript
-POST /api/ai/generate-story-video
+POST /api/ai/kie/generate-story-video
 {
   scenes: [
     {
       id: string,
-      imageUrl: string,
+      imageUrl?: string,
       prompt: string,
-      aspectRatio?: string,
+      aspectRatio?: "16:9" | "9:16",
       duration?: string,
       videoModel?: string,
-      ...
+      videoStyle?: string,
+      additionalImageUrls?: string[],
+      generationType?: string
     }
   ]
 }
 ```
+
+Batch mode sums up the credits required by the whole batch and validates the balance up front; a failing scene does not block the other scenes from being persisted.
+
+
+
+### Final Video Composition
+
+```typescript
+POST /api/ai/fal/compose-story-video
+{
+  tracks: [
+    {
+      id: string,                  // Track identifier
+      type: "video" | "audio",     // Track type
+      keyframes: [
+        { timestamp: number, duration: number, url: string }  // milliseconds
+      ]
+    }
+  ],
+  outputFormat?: { width?: number, height?: number, fps?: number }  // Default 1920×1080@30
+}
+// Returns { success, videoUrl, thumbnailUrl, requestId }
+```
+
+Uses the FAL FFmpeg API to splice the scene videos into the final cut (video track + audio track aligned on the timeline). Composition itself is free.
+
+
+
+### Generation Callbacks (Kie.ai / FAL callback URLs)
+
+| Callback URL | Purpose |
+| --- | --- |
+| `POST /api/ai/kie/webhook` | Character image and storyboard image results |
+| `POST /api/ai/kie/veo-webhook` | Veo 3.1 video results |
+| `POST /api/ai/kie/video-webhook` | Kling / Seedance / Wan / HappyHorse / Gemini / MiniMax video results |
+| `POST /api/ai/fal/compose-webhook` | Final video composition result |
+
+Callbacks are verified with an HMAC-SHA256 signature (`KIE_WEBHOOK_HMAC_KEY` / `KIE_VEO_WEBHOOK_HMAC_KEY`). The asset write and the credit deduction happen in one transaction, so duplicate callbacks never charge twice.
+
+
+
+### Direct Download URL
+
+```typescript
+POST /api/ai/kie/download-url
+{ url: string }   // Kie.ai image / video URL
+```
+
+Returns a download link valid for 20 minutes, used by the one-click export in the project detail page.
 
 
 
@@ -1684,6 +2246,23 @@ GET /api/library/all?page=1&limit=30&search=keyword&type=all|characters|storyboa
 
 Returns a unified list of characters, storyboards, scene videos, and manually uploaded assets across the latest version of every project, with URLs already resolved to their permanent locations.
 
+### Other Common Endpoints
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /api/projects` | Project list (pagination, search, filters) |
+| `GET /api/projects/:id` | Project detail and current step |
+| `GET /api/projects/:id/data?version=` | Full generation data of a version (used to restore a session) |
+| `GET /api/library/storage` | Used / total / available storage |
+| `POST /api/library/upload`, `POST /api/upload` | Asset upload (direct to Cloudflare R2) |
+| `GET /api/points/history` | Credit ledger |
+| `GET /api/user/profile`, `/subscription`, `/points` | Profile, subscription state, credit balance |
+| `POST /api/stripe/checkout`, `/create-checkout-session` | Create a Stripe Checkout session |
+| `POST /api/stripe/webhook` | Stripe events (activate subscription, grant gifted credits) |
+| `POST /api/stripe/customer-portal` | Stripe customer portal (manage subscription and billing) |
+| `GET /api/referral/stats`, `/records`, `/rewards` | Referral relations and reward records |
+| `GET /api/affiliate/stats`, `/earnings`, `/withdrawals` | Distribution earnings and withdrawals |
+
 
 
 ## Deployment Guide
@@ -1696,6 +2275,11 @@ Returns a unified list of characters, storyboards, scene videos, and manually up
 2. Import the project in Vercel
 3. Configure environment variables
 4. Deployment complete
+
+> Three things to verify after deployment:
+> - The callback URLs must be reachable from the public internet — `KIE_WEBHOOK_URL` / `KIE_VEO_WEBHOOK_URL` / `KIE_VIDEO_WEBHOOK_URL` / `FAL_COMPOSE_WEBHOOK_URL` must point to the production domain, otherwise results are never written back
+> - Asset migration runs on Trigger.dev; `.github/workflows/trigger-deploy.yml` deploys it on pushes to `main` and needs `TRIGGER_API_KEY` / `TRIGGER_API_URL`
+> - Once `R2_*` is configured, generated assets are migrated to your own storage by `trigger/migrate-assets.ts` and rewritten to permanent URLs
 
 
 
@@ -1716,7 +2300,9 @@ STRIPE_WEBHOOK_SECRET
 STRIPE_TRIAL_PRICE_ID
 STRIPE_PRO_PRICE_ID
 STRIPE_ANNUAL_PRICE_ID
-STRIPE_POINTS_*
+STRIPE_POINTS_STARTER_PRICE_ID
+STRIPE_POINTS_POPULAR_PRICE_ID
+STRIPE_POINTS_PREMIUM_PRICE_ID
 
 # OAuth
 GOOGLE_CLIENT_ID
@@ -1726,9 +2312,37 @@ GITHUB_SECRET
 
 # AI Services
 KIE_API_KEY
+KIE_WEBHOOK_URL
 KIE_VEO_WEBHOOK_URL
 KIE_VIDEO_WEBHOOK_URL
+KIE_WEBHOOK_HMAC_KEY
+KIE_VEO_WEBHOOK_HMAC_KEY
 DEEPSEEK_API_KEY
+DEEPSEEK_BASE_URL
+
+# FAL composition
+FAL_KEY
+FAL_COMPOSE_WEBHOOK_URL
+
+# Storage
+R2_ENDPOINT
+R2_REGION
+R2_ACCESS_KEY
+R2_SECRET_KEY
+R2_BUCKET
+R2_PUBLIC_URL
+
+# Real-time push
+PUSHER_APP_ID
+PUSHER_KEY
+PUSHER_SECRET
+PUSHER_CLUSTER
+NEXT_PUBLIC_PUSHER_KEY
+NEXT_PUBLIC_PUSHER_CLUSTER
+
+# Background jobs
+TRIGGER_API_KEY
+TRIGGER_API_URL
 
 # Email Service
 RESEND_API_KEY
@@ -1736,26 +2350,30 @@ RESEND_FROM_EMAIL
 
 # Application
 NEXT_PUBLIC_APP_URL
+NEXT_PUBLIC_BASE_URL
 ```
 
 
 
 ## Security Features
 
-- **Data Encryption**: Password bcrypt encryption
-- **Session Management**: JWT tokens and secure sessions
-- **CSRF Protection**: Built-in CSRF protection
-- **Input Validation**: Zod data validation
-- **Environment Isolation**: Sensitive configuration via environment variables
+- **Data Encryption**: Passwords hashed with bcrypt (cost 12)
+- **Session Management**: NextAuth JWT sessions; every write endpoint checks `getServerSession` first
+- **Callback Signature Verification**: Kie.ai callbacks are verified with HMAC-SHA256 and compared using `timingSafeEqual`
+- **Idempotent Charging**: `ai_generation_tasks` tracks the charge state, so duplicate callbacks never charge twice
+- **Input Validation**: Zod validation plus per-endpoint parameter checks
+- **Environment Isolation**: Sensitive configuration via environment variables; `.gitignore` excludes every `.env*` file
+- **Authorization Checks**: Project and asset endpoints verify ownership; admin endpoints verify the admin role
 
 
 
 ## SEO Optimization
 
-- Multi-language SEO metadata
-- Auto-generated sitemap.xml
-- JSON-LD structured data
-- Open Graph social sharing optimization
+- Multi-language SEO metadata (`generateMetadata` + `alternates.languages`)
+- Auto-generated sitemap.xml (with zh/en `alternates`)
+- Open Graph / Twitter social sharing cards
+- Search console verification (Google / Bing / Yandex / Baidu)
+- Optional analytics: Google Analytics, Baidu Tongji, Umami
 - Image auto-optimization
 
 ---

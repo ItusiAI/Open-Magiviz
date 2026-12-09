@@ -8,7 +8,7 @@ import { aiGenerationTasks } from '@/lib/schema'
 import { v4 as uuidv4 } from 'uuid'
 
 /**
- * POST /api/ai/generate-character-image
+ * POST /api/ai/kie/generate-character-image
  *
  * Body (单个请求):
  * {
