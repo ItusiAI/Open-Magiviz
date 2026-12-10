@@ -197,18 +197,16 @@ export async function POST(request: NextRequest) {
     // videoModel === 'seedance2'       → Seedance 2.0    (3积分/s，4-15s 可变，audio on，720p)
     // videoModel === 'kling3'           → Kling 4.0        (4积分/s，3-30s 可变，支持图片/视频/音频参考)
     // videoModel === 'kling4Flash'     → Kling 4.0 Flash  (3积分/s，3-20s 可变，支持图片/视频参考，不支持独立音频)
+    // videoModel === 'happyWan'      → HappyWan (3积分/s，2-45s)
+    // videoModel === 'happyWanPrime' → HappyWan Prime (4积分/s，2-45s)
     // videoModel === 'wan30'            → Wan 3.0          (3积分/s，2-30s 可变，audio on，默认 720p，支持首尾帧)
     // videoModel === 'wan30Prime'       → Wan 3.0 Prime     (4积分/s，2-30s 可变，audio on，默认 720p，支持首尾帧)
     // videoModel === 'minimaxH3'        → MiniMax H3       (2.5积分/s，4-15s 可变，支持首尾帧，768p)
-    // videoModel === 'veo31Fast' 或 'auto' → Veo 3.1        (2积分/s，固定 8s)
-    // videoModel === 'veo31Lite'      → Veo 3.1 Lite    (1积分/s，固定 8s)
-    // videoModel === 'veo31Quality'    → Veo 3.1 Quality  (3积分/s，固定 8s)
     // videoModel === 'geminiOmni'      → Gemini Omni      (1积分/s，固定 4/6/8/10s，不支持首尾帧)
     // videoModel === 'happyHorse'       → HappyHorse        (2积分/s，默认 720p，底层调用 HappyHorse 1.1 接口)
     // videoStyle 回退路由（仅在 videoModel='auto' 时生效）：
-    //   anime -> seedance2Fast（2pts/s）, ads -> seedance2（3pts/s）, hollywood/其他 -> veo31Fast
+    //   anime -> seedance2Fast（2pts/s）, ads -> seedance2（3pts/s）, hollywood/其他 -> seedance2Fast
     const effectiveModel = body.videoModel && body.videoModel !== 'auto' ? body.videoModel : null
-    const isVeoStyle = effectiveModel?.startsWith('veo') || (!effectiveModel && (body.videoStyle === 'auto' || !body.videoStyle))
     const isSeedance25Style = effectiveModel === 'seedance25' || effectiveModel === 'seedance25Flash'
     const isSeedanceFastStyle = effectiveModel === 'seedance2Fast' || (!effectiveModel && body.videoStyle === 'anime')
     const isSeedance2Style = effectiveModel === 'seedance2' || (!effectiveModel && body.videoStyle === 'ads')
@@ -216,20 +214,12 @@ export async function POST(request: NextRequest) {
     const isKlingStyle = effectiveModel === 'kling3' || effectiveModel === 'kling4Flash' || (!effectiveModel && body.videoStyle && body.videoStyle !== 'auto' && body.videoStyle !== 'anime' && body.videoStyle !== 'ads')
     const isKlingFlashStyle = effectiveModel === 'kling4Flash'
     const isWanStyle = effectiveModel === 'wan30' || effectiveModel === 'wan30Prime'
+    const isHappyWanStyle = effectiveModel === 'happyWan' || effectiveModel === 'happyWanPrime'
     const isHappyHorseStyle = effectiveModel === 'happyHorse'
     const isGeminiOmniStyle = effectiveModel === 'geminiOmni'
     const isMinimaxH3Style = effectiveModel === 'minimaxH3'
 
-    const durationRuleSystem = isVeoStyle
-      ? `IMPORTANT - Duration rules for Veo 3.1:
-- Veo 3.1 ONLY supports 8s per scene. Each scene's duration MUST be exactly 8 seconds (integer 8).
-- User duration options: 'auto' (15-30s), 15s, 30s, or 60s.
-- If duration is 'auto', design 2-4 scenes, each 8 seconds long, with total duration between 16-32 seconds (try to keep it between 16-24 seconds if possible).
-- If user specifies 15s total: design 2 scenes of 8s each (16s total). This is closest to 15s and should be preferred.
-- If user specifies 30s total: design 4 scenes of 8s each (32s total).
-- If user specifies 60s total: design 7 or 8 scenes of 8s each (56s or 64s total). Prefer 8 scenes (64s total) for richer content.
-- ALWAYS use only 8s for each scene. The sum should be as close as possible to the target total, but individual scene durations must always remain 8s.`
-      : isSeedance25Style
+    const durationRuleSystem = isSeedance25Style
       ? `IMPORTANT - Duration rules for Seedance 2.5 / Flash:
 - Seedance 2.5 / Flash supports any integer duration from 4s to 30s per scene.
 - Use shorter durations (4-8s) for quick transitions or establishing shots.
@@ -289,6 +279,11 @@ export async function POST(request: NextRequest) {
 - If user specifies 30s total: design 1-2 scenes (e.g., 20s + 10s or 30s).
 - If user specifies 60s total: design 2-4 scenes with variable durations (e.g., 20s+15s+15s+10s = 60s).
 - Design enough scenes so the total duration approaches the target. Use varied scene lengths naturally to match narrative pacing.`
+      : isHappyWanStyle
+      ? `IMPORTANT - Duration rules for HappyWan / HappyWan Prime:
+- HappyWan supports integer durations from 2s to 45s per scene.
+- Choose scene durations between 2 and 45 seconds and keep total duration near the requested target.
+- Prefer a single scene for a 15s request; use multiple scenes for 30s or 60s requests as needed.`
       : isHappyHorseStyle
       ? `IMPORTANT - Duration rules for HappyHorse:
 - HappyHorse supports any integer duration from 3s to 15s per scene.
@@ -418,7 +413,7 @@ scenes: an array where each item is an object with keys:
   - "id": integer index starting at 1
   - "title": short title for the scene
   - "description": detailed scene description (what happens, camera moves, mood). If the scene contains dialogue, include the dialogue and specify who speaks it. PRESERVE the original dialogue text and language exactly. Include how this scene connects to the previous/next scene.
-  - "duration": suggested duration in seconds (integer, 3-15 for Kling, 3-20 for Kling 4.0 Flash, 3-30 for Kling 4.0, 4-15 for Seedance 2.0, 4-30 for Seedance 2.5 / Flash, 3-15 for Gemini Omni 1.2 Flash, or 8 for Veo)
+  - "duration": suggested duration in seconds (integer, 3-15 for Kling, 3-20 for Kling 4.0 Flash, 3-30 for Kling 4.0, 4-15 for Seedance 2.0, 4-30 for Seedance 2.5 / Flash, 3-15 for Gemini Omni 1.2 Flash)
   - "aspectRatio": recommended aspect ratio string (e.g., "16:9")
   - "firstFramePrompt": CONCISE prompt for the FIRST frame image (~30-50 words). Describe the visual state at the START of the scene: subject positioning, camera angle, lighting, mood, composition. Example: "A lone astronaut stands on Mars surface, wide shot, golden hour lighting, dust particles floating, epic scale"
   - "lastFramePrompt": CONCISE prompt for the LAST frame image (~30-50 words). Describe the visual state at the END of the scene: subject's final position, camera movement conclusion, lighting changes, mood. Example: "Astronaut raises hand to the sky, looking at approaching spacecraft, dust settling, warm light illuminating face"
@@ -668,7 +663,6 @@ OUTPUT: Return ONLY valid JSON with no text before or after it.`
     // 不保留 personality 字段，由前端决定是否展示或推断
 
     // 时长约束处理：
-    // - Veo 风格：强制 8s（固定时长）
     // - Seedance 2.5 / Flash 风格：裁剪到 4-30s
     // - Seedance 风格：裁剪到 4-15s
     // - Gemini Omni 1.2 Flash 风格：裁剪到 3-15s（首尾帧 3-10s 由调用层再收敛，视频改编不传 duration）
@@ -677,13 +671,7 @@ OUTPUT: Return ONLY valid JSON with no text before or after it.`
     const applyDurationConstraint = (scenes: any[]): any[] => {
       if (!Array.isArray(scenes) || scenes.length === 0) return scenes
 
-      if (isVeoStyle) {
-        // Veo 风格：强制 8s
-        return scenes.map((s: any) => ({
-          ...s,
-          duration: 8
-        }))
-      } else if (isGeminiOmniStyle) {
+      if (isGeminiOmniStyle) {
         // Gemini Omni 1.2 Flash：裁剪到 3-15s（首尾帧 3-10s 由调用层再收敛，视频改编不传 duration）
         const nearestGeminiOmniDuration = (seconds: number) => {
           if (isNaN(seconds) || seconds < 3) return 3
@@ -739,6 +727,11 @@ OUTPUT: Return ONLY valid JSON with no text before or after it.`
             duration: nearestMinimaxDuration(rawDuration)
           }
         })
+      } else if (isHappyWanStyle) {
+        return scenes.map((s: any) => ({
+          ...s,
+          duration: Math.min(45, Math.max(2, Math.round(Number(s.duration) || 5))),
+        }))
       } else if (isWanStyle) {
         // Wan 3.0 风格：2-30s（支持最长 30s 视频）
         const nearestWanDuration = (seconds: number) => {

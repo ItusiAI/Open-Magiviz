@@ -6,6 +6,7 @@ import { useSession, signOut } from "next-auth/react"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator } from "@/components/ui/dropdown-menu"
 import { Sun, Moon, Menu, X, Globe, User, LogOut } from "lucide-react"
+import { SiGithub } from 'react-icons/si'
 import { useRouter, usePathname } from "next/navigation"
 import { useLocale, useTranslations } from "next-intl"
 import Link from "next/link"
@@ -102,6 +103,14 @@ export function Navbar() {
 
           {/* Right side controls */}
           <div className="hidden md:flex items-center space-x-4">
+            {/* GitHub */}
+            <Button variant="ghost" size="sm" asChild className="text-muted-foreground hover:text-primary hover:bg-secondary transition-all duration-300">
+              <a href="https://github.com/ItusiAI/Open-Magiviz" target="_blank" rel="noopener noreferrer">
+                <SiGithub className="h-4 w-4" />
+                <span className="sr-only">GitHub</span>
+              </a>
+            </Button>
+
             {/* Language Switcher */}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -197,6 +206,16 @@ export function Navbar() {
               >
                 {t("pricing")}
               </Link>
+              <a
+                href="https://github.com/ItusiAI/Open-Magiviz"
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => setIsMenuOpen(false)}
+                className="flex items-center gap-2 px-3 py-2 text-base font-medium text-foreground hover:text-primary hover:bg-primary/20 rounded-lg transition-all duration-300"
+              >
+                <SiGithub className="h-5 w-5" />
+                GitHub
+              </a>
               <div className="border-t border-primary/30 pt-4 space-y-2">
                 {/* Auth Section Mobile */}
                 {session ? (

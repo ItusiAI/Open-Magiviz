@@ -49,7 +49,7 @@ export const seoConfig = {
     description: 'AI-powered intelligent video creation platform. From concept to finished product in one click. Support Hollywood films, anime, story plots, advertisements, and educational videos.',
     keywords: ['AI Video Creation', 'Video Generation', 'Film Production', 'Anime Production', 'Advertising Video', 'Educational Video', 'Story Plot', 'Intelligent Creation'],
     sameAs: [
-      'https://github.com/ItusiAI',
+      'https://github.com/ItusiAI/Open-Magiviz',
       'https://twitter.com/zyailive'
     ]
   }

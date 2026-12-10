@@ -86,7 +86,8 @@
     },
     "cta": {
       "primary": "Start Creating",
-      "secondary": "View Works"
+      "secondary": "View Works",
+      "github": "GitHub"
     },
     "newsletter": {
       "title": "Subscribe to Updates",
@@ -1535,9 +1536,6 @@
     "videoStyleAdsEducation": "Advertisement & Educational",
     "videoModel": "Video Model",
     "videoModelAuto": "Auto",
-    "videoModelVeo31Fast": "Veo 3.1 Fast",
-    "videoModelVeo31Lite": "Veo 3.1 Lite",
-    "videoModelVeo31Quality": "Veo 3.1 Quality",
     "videoModelSeedance2Fast": "Seedance 2.0 Fast",
     "videoModelSeedance2Mini": "Seedance 2.0 Mini",
     "videoModelSeedance2": "Seedance 2.0",
@@ -1546,6 +1544,8 @@
     "videoModelKling3": "Kling 4.0",
     "videoModelKling4Flash": "Kling 4.0 Flash",
     "videoModelHappyHorse": "HappyHorse",
+    "videoModelHappyWan": "HappyWan",
+    "videoModelHappyWanPrime": "HappyWan Prime",
     "videoModelWan30": "Wan 3.0",
     "videoModelWan30Prime": "Wan 3.0 Prime",
     "videoModelGeminiOmni": "Gemini Omni 1.2 Flash",

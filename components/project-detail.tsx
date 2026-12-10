@@ -57,9 +57,6 @@ export function ProjectDetail() {
     kling4Flash: "videoModelKling4Flash",
     wan30: "videoModelWan30",
     wan30Prime: "videoModelWan30Prime",
-    veo31Fast: "videoModelVeo31Fast",
-    veo31Lite: "videoModelVeo31Lite",
-    veo31Quality: "videoModelVeo31Quality",
     happyHorse: "videoModelHappyHorse",
     minimaxH3: "videoModelMinimaxH3",
   }

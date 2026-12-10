@@ -3931,7 +3931,7 @@ function WorkflowSession({
   const [linkInput, setLinkInput] = useState("")
 
   // 视频模型映射
-  const [videoModel, setVideoModel] = useState<string>("auto") // auto/veo31Fast/veo31Lite/veo31Quality/geminiOmni/seedance25/seedance25Flash/seedance2Fast/seedance2Mini/seedance2/kling3/kling4Flash/happyHorse/wan30/wan30Prime/minimaxH3
+  const [videoModel, setVideoModel] = useState<string>("auto") // auto/geminiOmni/seedance25/seedance25Flash/seedance2Fast/seedance2Mini/seedance2/kling3/kling4Flash/happyHorse/happyWan/happyWanPrime/wan30/wan30Prime/minimaxH3
   const [generationMode, setGenerationMode] = useState<string>("auto") // auto/first-last-frame
 
   // 上传视频/音频时，强制只允许 seedance2 / seedance2Fast / seedance2Mini / seedance25 / seedance25Flash / kling3 / kling4Flash / geminiOmni（geminiOmni/kling4Flash 仅视频）；当前模型不兼容则自动切换

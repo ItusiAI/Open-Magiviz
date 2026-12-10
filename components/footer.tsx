@@ -236,7 +236,7 @@ export function Footer() {
                 <Twitter className="h-5 w-5" />
               </a>
               <a
-                href="https://github.com/ItusiAI"
+                href="https://github.com/ItusiAI/Open-Magiviz"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="text-muted-foreground hover:text-primary transition-all duration-300 transform hover:scale-110"

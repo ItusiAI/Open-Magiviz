@@ -4,6 +4,7 @@ import { useCallback } from 'react'
 import { useTranslations } from 'next-intl'
 
 import type { WorkflowTaskType } from './use-pusher-tasks'
+import { MEDIA_COMPATIBLE_MODELS } from '../workflow-constants'
 
 /**
  * 生成器所需的依赖。
@@ -549,7 +550,7 @@ export function useWorkflowGenerators(deps: WorkflowGeneratorDeps) {
       const lastFrameUrl = storyboardImage?.lastFrameUrl || null
       console.log(`${logPrefix} - storyboardUrl:`, storyboardUrl, '- lastFrameUrl:', lastFrameUrl)
 
-      if (!storyboardUrl) {
+      if (!storyboardUrl && !(MEDIA_COMPATIBLE_MODELS.includes(videoModel) && (videoUrls.length > 0 || audioUrls.length > 0))) {
         const emptyResult = {
           videoUrl: '',
           sceneId: scene.id,

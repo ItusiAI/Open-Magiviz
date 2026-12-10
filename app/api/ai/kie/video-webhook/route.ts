@@ -48,38 +48,20 @@ async function getRawBody(req: NextRequest): Promise<string> {
  * 通用视频生成回调处理 - 支持多种视频模型
  *
  * Webhook 配置：
- * - Veo 3.1: 使用 KIE_VEO_WEBHOOK_URL（专用）
  * - Kling 4.0 / Flash / Seedance 2.5 / Seedance 2.5 Flash / Seedance 2.0 Fast / Seedance 2.0 Mini / Wan 3.0 / Wan 3.0 Prime / HappyHorse / Gemini Omni 1.2 Flash: 使用 KIE_VIDEO_WEBHOOK_URL 或 KIE_KLING_WEBHOOK_URL（共用，Gemini 仅视频输入）
  *
  * 支持的模型：
- * 1. Veo 3.1 - https://docs.kie.ai/cn/veo3-api/generate-veo-3-video-callbacks（使用专用 webhook）
- * 2. Seedance 2.5 - bytedance/seedance-2-5（9积分/s，audio on，720p，4-30s）
- * 2b. Seedance 2.5 Flash - bytedance/seedance-2-5-flash（6积分/s，audio on，720p，4-30s）
- * 3. Seedance 2.0 - bytedance/seedance-2（3积分/s，audio off，480p）
- * 4. Seedance 2.0 Fast - bytedance/seedance-2-fast（2积分/s，audio on，720p）
- * 5. Seedance 2.0 Mini - bytedance/seedance-2-mini（1.5积分/s，audio on，720p）
- * 6. Kling 4.0 - kling-4.0/reference-to-video（4积分/s，3-30s，720p，支持图片/视频/音频参考）
- * 6b. Kling 4.0 Flash - kling-4.0/flash-reference-to-video（3积分/s，3-20s，720p，支持图片/视频参考，不支持独立音频）
- * 7. Veo 3.1 - veo3_fast（2积分/s）
- * 8. Wan 3.0 - wan/3-0-video（3积分/s，2-30s，默认 720p，audio on）
- * 9. Wan 3.0 Prime - wan/3-0-video-prime（4积分/s，2-30s，默认 720p，audio on）
- * 10. HappyHorse - happyhorse-1-1/image-to-video（2积分/s，默认 720p，API 调用 HappyHorse 1.1 接口）
- * 11. Gemini Omni 1.2 Flash - google/gemini-omni-flash-1-2（2积分/s，3-15s 默认 720p，首尾帧 3-10s，支持单视频改编，不支持音频）
- *
- * 回调格式 (Veo 3.1):
- * {
- *   "code": 200,
- *   "msg": "Veo3.1 视频生成成功",
- *   "data": {
- *     "taskId": "veo_task_...",
- *     "info": {
- *       "resultUrls": ["..."],
- *       "originUrls": ["..."],
- *       "resolution": "1080p"
- *     },
- *     "fallbackFlag": false
- *   }
- * }
+ * 1. Seedance 2.5 - bytedance/seedance-2-5（9积分/s，audio on，720p，4-30s）
+ * 1b. Seedance 2.5 Flash - bytedance/seedance-2-5-flash（6积分/s，audio on，720p，4-30s）
+ * 2. Seedance 2.0 - bytedance/seedance-2（3积分/s，audio off，480p）
+ * 3. Seedance 2.0 Fast - bytedance/seedance-2-fast（2积分/s，audio on，720p）
+ * 4. Seedance 2.0 Mini - bytedance/seedance-2-mini（1.5积分/s，audio on，720p）
+ * 5. Kling 4.0 - kling-4.0/reference-to-video（4积分/s，3-30s，720p，支持图片/视频/音频参考）
+ * 5b. Kling 4.0 Flash - kling-4.0/flash-reference-to-video（3积分/s，3-20s，720p，支持图片/视频参考，不支持独立音频）
+ * 6. Wan 3.0 - wan/3-0-video（3积分/s，2-30s，默认 720p，audio on）
+ * 7. Wan 3.0 Prime - wan/3-0-video-prime（4积分/s，2-30s，默认 720p，audio on）
+ * 8. HappyHorse - happyhorse-1-1/image-to-video（2积分/s，默认 720p，API 调用 HappyHorse 1.1 接口）
+ * 9. Gemini Omni 1.2 Flash - google/gemini-omni-flash-1-2（2积分/s，3-15s 默认 720p，首尾帧 3-10s，支持单视频改编，不支持音频）
  *
  * 回调格式 (Kling 4.0 / Seedance 2.5 / Seedance 2.5 Flash / Seedance 2.0 Fast / HappyHorse):
  * {
@@ -159,7 +141,6 @@ export async function POST(request: NextRequest) {
     // 5. 根据 code 判断状态
     // 200 = 成功
     // 400 = 客户端错误
-    // 422 = 托底失败 (Veo)
     // 500 = 内部错误
     // 501 = 失败
     
@@ -175,8 +156,7 @@ export async function POST(request: NextRequest) {
     } else if (code === 400) {
       return await handleFailCallback(taskId, msg || '客户端错误', 'CLIENT_ERROR', startTime)
     } else if (code === 422) {
-      // 托底失败 (Veo)
-      return await handleFailCallback(taskId, msg || '托底失败', 'FALLBACK_FAILED', startTime)
+      return await handleFailCallback(taskId, msg || '请求无法处理', 'FALLBACK_FAILED', startTime)
     } else if (code === 500) {
       return await handleFailCallback(taskId, msg || '内部错误', 'INTERNAL_ERROR', startTime)
     } else if (code === 501) {
@@ -211,14 +191,7 @@ async function handleSuccessCallback(taskId: string, data: any, startTime: numbe
   let originUrls: string[] = parsedResult?.originUrls || []
   let duration: string | undefined = parsedResult?.duration || data?.result?.duration
   let aspectRatio: string | undefined = parsedResult?.aspectRatio || data?.result?.aspectRatio
-  let resolution: string | undefined = data?.info?.resolution
-
-  // Veo 格式 (兼容)
-  if (data?.info) {
-    resultUrls = data.info?.resultUrls || resultUrls
-    originUrls = data.info?.originUrls || originUrls
-    resolution = data.info?.resolution || resolution
-  }
+  let resolution: string | undefined = data?.result?.resolution
 
   // HappyHorse 格式: data.result.videoUrl (单个 URL)
   if (data?.result?.videoUrl && resultUrls.length === 0) {
@@ -327,7 +300,7 @@ export async function GET() {
   return NextResponse.json({
     status: 'ok',
     service: 'Video Webhook (Universal)',
-    supportedModels: ['kling-4.0/reference-to-video', 'kling-4.0/flash-reference-to-video', 'veo-3.1', 'seedance-2', 'seedance-2-fast', 'seedance-2-mini', 'seedance-2-5', 'seedance-2-5-flash', 'wan-3.0', 'wan-3-0-video-prime', 'happyhorse-1-1', 'google/gemini-omni-flash-1-2'],
+    supportedModels: ['kling-4.0/reference-to-video', 'kling-4.0/flash-reference-to-video', 'seedance-2', 'seedance-2-fast', 'seedance-2-mini', 'seedance-2-5', 'seedance-2-5-flash', 'wan-3.0', 'wan-3-0-video-prime', 'happyhorse-1-1', 'google/gemini-omni-flash-1-2'],
     timestamp: new Date().toISOString()
   }, { status: 200 })
 }

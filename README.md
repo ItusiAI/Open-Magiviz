@@ -62,7 +62,7 @@ Magiviz 是一款 AI 驱动的智能视频创作平台，让每个人都能轻�
 - **自定义角色生成**：AI 根据文字描述生成风格一致的角色设计，支持自定义上传和重新生成
 - **分镜图生成**：自动生成高保真分镜图，包含构图、光影、氛围等细节
 - **多格式输出**：支持 16:9（横屏）与 9:16（竖屏）两种画面比例
-- **多模型支持**：集成 Veo、Kling、Seedance、Wan 等多个 AI 视频生成模型
+- **多模型支持**：集成 Seedance、Kling、Wan、HappyWan、HappyHorse、Gemini Omni、MiniMax 等多个 AI 视频生成模型
 
 
 
@@ -129,7 +129,7 @@ components/workflow/
 
 - 输入：用户提示词、时长、比例、视频风格、视频模型、参考图
 - 调 `generate-story-details` 生成结构化 JSON：标题、场景列表、角色列表（含主角描写与分镜/视频提示词）
-- 内置分段时长规则：根据 `videoModel` 决定每段时长（Veo 固定 8s；Seedance 2.5 支持 4-30s；Seedance 2.0 系列 4-15s；Wan 3.0 支持 2-30s 等）
+- 内置分段时长规则：根据 `videoModel` 决定每段时长（Seedance 2.5 支持 4-30s；Seedance 2.0 系列 4-15s；Kling 4.0 3-30s、Flash 3-20s；Wan 3.0 2-30s；HappyWan 2-45s；HappyHorse 3-15s；Gemini Omni 1.2 Flash 3-15s（首尾帧 3-10s）；MiniMax H3 4-15s 等）
 - 解析时使用 `workflow-script-parser.ts` 的 `tryParsePossiblyMalformedJson` 兼容 LLM 输出的非严格 JSON
 
 **步骤 2：主角生成（并行）**
@@ -210,7 +210,7 @@ UI 面板提供完整的生成参数控制：
 
 | 参数   | 选项                                                                                                                                                          |
 | ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 视频模型 | auto / seedance25 / seedance25Flash / seedance2Fast / seedance2Mini / seedance2 / kling3 / kling4Flash / wan30 / wan30Prime / veo31Fast / veo31Lite / veo31Quality / geminiOmni / happyHorse / minimaxH3 |
+| 视频模型 | auto / seedance25 / seedance25Flash / seedance2Fast / seedance2Mini / seedance2 / kling3 / kling4Flash / happyWan / happyWanPrime / wan30 / wan30Prime / geminiOmni / happyHorse / minimaxH3 |
 | 生成模式 | auto（普通）/ first-last-frame（首尾帧）                                                                                                                             |
 | 画面比例 | 16:9 / 9:16                                                                                                                                                 |
 | 时长   | auto / 15s / 30s / 60s                                                                                                                                      |
@@ -219,7 +219,7 @@ UI 面板提供完整的生成参数控制：
 
 **首尾帧模式限制**：`generationMode === 'first-last-frame'` 需要模型支持首尾帧，HappyHorse（`happyHorse`）会被禁用该模式（`FIRST_LAST_FRAME_UNSUPPORTED_MODELS`），其余模型均可使用。
 
-**媒体兼容性自动锁定**：当用户上传了视频/音频时，只允许 Seedance 系列（`seedance2` / `seedance2Fast` / `seedance2Mini` / `seedance25` / `seedance25Flash`）、Kling 4.0（`kling3`）、Kling 4.0 Flash（`kling4Flash`）与 Gemini Omni 1.2 Flash（`geminiOmni`），其余模型被禁用；其中 Kling 4.0 Flash 与 Gemini Omni 不接受独立音频。
+**媒体兼容性自动锁定**：当用户上传了视频/音频时，只允许 Seedance 系列（`seedance2` / `seedance2Fast` / `seedance2Mini` / `seedance25` / `seedance25Flash`）、Kling 4.0（`kling3`）、Kling 4.0 Flash（`kling4Flash`）、HappyWan / HappyWan Prime（`happyWan` / `happyWanPrime`）与 Gemini Omni 1.2 Flash（`geminiOmni`），其余模型被禁用；其中 Kling 4.0 Flash 与 Gemini Omni 不接受独立音频。
 
 #### 媒体校验（`lib/media-validation.ts`）
 
@@ -227,7 +227,7 @@ UI 面板提供完整的生成参数控制：
 
 | 模型族 | 视频数量 | 单文件上限 | 总时长 | 音频 |
 | --- | --- | --- | --- | --- |
-| Seedance 系列 | ≤ 3 | 50MB | ≤ 15s | ≤ 3 个、15MB、≤ 15s |
+| Seedance 系列 / HappyWan | ≤ 3 | 50MB | ≤ 15s | ≤ 3 个、15MB、≤ 15s |
 | Kling 4.0 | ≤ 5 | 200MB | ≤ 150s | ≤ 3 个、15MB、≤ 90s |
 | Kling 4.0 Flash | ≤ 5 | 200MB | ≤ 20s | 不支持 |
 | Gemini Omni 1.2 Flash | ≤ 1 | 200MB | ≤ 15s | 不支持 |
@@ -330,7 +330,7 @@ Magiviz 提供完整的项目生命周期管理体系，覆盖从创作、保存
 | `aspectRatio`               | 画面比例（16:9 / 9:16）                                  |
 | `duration`                  | 视频总时长（auto / 15s / 30s / 60s）                      |
 | `videoStyle`                | 视频风格（auto / anime / hollywood / ads）               |
-| `videoModel`                | 视频模型（auto / seedance25 / kling3 / veo31Fast 等 15 种） |
+| `videoModel`                | 视频模型（auto / seedance25 / kling3 / happyWan 等 14 种） |
 | `generationMode`            | 生成模式（auto / first-last-frame）                      |
 | `currentStep`               | 当前所处步骤                                             |
 | `status`                    | 项目状态（数据库存 `draft` / `completed`，界面把未完成项显示为「进行中」）        |
@@ -542,7 +542,7 @@ Magiviz 实现了一套**双层版本控制**：
 
 ### AI 服务
 
-- **Kie.ai** - 集成 Veo 3.1、Seedance 2.0/2.5、Kling 4.0、Wan 3.0、MiniMax H3、Gemini Omni 1.2 Flash、HappyHorse 等视频模型
+- **Kie.ai** - 集成 Seedance 2.0/2.5、Kling 4.0、Wan 3.0、HappyWan、MiniMax H3、Gemini Omni 1.2 Flash、HappyHorse 等视频模型
 - **FAL AI** - 剧情视频拼接为完整成片
 - **DeepSeek** - AI 剧情生成（`deepseek-flash`，OpenAI 兼容端点，关闭思考模式保证结构化 JSON 稳定）
 
@@ -612,10 +612,8 @@ GITHUB_SECRET="..."
 # AI 服务
 KIE_API_KEY="your-kie-api-key"
 KIE_WEBHOOK_URL="https://your-domain/api/ai/kie/webhook"
-KIE_VEO_WEBHOOK_URL="https://your-domain/api/ai/kie/veo-webhook"
 KIE_VIDEO_WEBHOOK_URL="https://your-domain/api/ai/kie/video-webhook"
-KIE_WEBHOOK_HMAC_KEY="..."          # 图片类回调签名密钥
-KIE_VEO_WEBHOOK_HMAC_KEY="..."      # Veo 视频回调签名密钥
+KIE_WEBHOOK_HMAC_KEY="..."          # 回调签名密钥（图片/视频共用）
 DEEPSEEK_API_KEY="your-deepseek-api-key"
 DEEPSEEK_BASE_URL="https://api.deepseek.com"   # 可选，OpenAI 兼容端点
 
@@ -650,10 +648,13 @@ TRIGGER_API_URL="https://api.trigger.dev"
 
 # SEO 与统计（可选）
 NEXT_PUBLIC_GA_ID="G-..."
+NEXT_PUBLIC_BAIDU_ANALYTICS_ID="..."
 GOOGLE_SITE_VERIFICATION="..."
 BING_SITE_VERIFICATION="..."
+YANDEX_VERIFICATION="..."
 BAIDU_SITE_VERIFICATION="..."
 NEXT_PUBLIC_UMAMI_WEBSITE_ID="..."
+NEXT_PUBLIC_UMAMI_SCRIPT_URL="https://cloud.umami.is/script.js"   # 可选，默认值
 
 # 应用
 NEXT_PUBLIC_APP_URL="http://localhost:3000"
@@ -839,17 +840,16 @@ npm run dev
 | Seedance 2.5 Flash | 6   | 30  | 60   | 90   |
 | Kling 4.0          | 4   | 20  | 40   | 60   |
 | Wan 3.0 Prime     | 4   | 20  | 40   | 60   |
+| HappyWan Prime    | 4   | 20  | 40   | 60   |
 | Kling 4.0 Flash    | 3   | 15  | 30   | 45   |
 | Seedance 2.0      | 3   | 15  | 30   | 45   |
-| Veo 3.1 Quality   | 3   | 15  | 30   | 45   |
 | Wan 3.0           | 3   | 15  | 30   | 45   |
+| HappyWan          | 3   | 15  | 30   | 45   |
 | MiniMax H3        | 2.5 | 12.5 | 25  | 37.5 |
 | Seedance 2.0 Fast | 2   | 10  | 20   | 30   |
-| Veo 3.1 Fast      | 2   | 10  | 20   | 30   |
 | HappyHorse        | 2   | 10  | 20   | 30   |
 | Gemini Omni 1.2 Flash | 2 | 10 | 20 | 30 |
 | Seedance 2.0 Mini | 1.5 | 7.5 | 15  | 22.5 |
-| Veo 3.1 Lite      | 1   | 5   | 10   | 15   |
 
 图片与剧情类消耗：生成剧情 1 积分、生成单个主角 1 积分、生成单张分镜图 1 积分；完整视频合成不额外扣费。
 
@@ -944,14 +944,14 @@ POST /api/ai/kie/generate-story-video
   videoModel?: string,            // 视频模型
   videoStyle?: string,            // 视频风格
   additionalImageUrls?: string[], // 额外图片（尾帧等）
-  generationType?: string,        // 生成模式（仅 Veo：FIRST_AND_LAST_FRAMES_2_VIDEO / REFERENCE_2_VIDEO）
-  videoUrls?: string[],           // 参考视频（Seedance / Kling / Gemini）
-  audioUrls?: string[],           // 参考音频（Seedance / Kling）
+  generationType?: string,        // 生成模式（首尾帧等，如 first-last-frame / FIRST_AND_LAST_FRAMES_2_VIDEO）
+  videoUrls?: string[],           // 参考视频（Seedance / Kling / HappyWan / Gemini）
+  audioUrls?: string[],           // 参考音频（Seedance / Kling / HappyWan）
   projectId?, versionId?, versionGroupId?, sceneIndex?, sceneId?, webhookUrl?
 }
 ```
 
-按 `videoModel` 路由到对应 Kie.ai 模型（Veo 走 `/veo/generate`，其余走 `jobs/createTask`），积分按「每秒单价 × 时长」在回调落库时扣除。
+按 `videoModel` 路由到对应 Kie.ai 模型（统一走 `jobs/createTask`），积分按「每秒单价 × 时长」在回调落库时扣除。
 
 
 
@@ -1008,11 +1008,10 @@ POST /api/ai/fal/compose-story-video
 | 回调地址 | 用途 |
 | --- | --- |
 | `POST /api/ai/kie/webhook` | 主角图、分镜图结果 |
-| `POST /api/ai/kie/veo-webhook` | Veo 3.1 视频结果 |
-| `POST /api/ai/kie/video-webhook` | Kling / Seedance / Wan / HappyHorse / Gemini / MiniMax 视频结果 |
+| `POST /api/ai/kie/video-webhook` | Kling / Seedance / Wan / HappyWan / HappyHorse / Gemini / MiniMax 视频结果 |
 | `POST /api/ai/fal/compose-webhook` | 完整视频合成结果 |
 
-回调使用 HMAC-SHA256 签名校验（`KIE_WEBHOOK_HMAC_KEY` / `KIE_VEO_WEBHOOK_HMAC_KEY`），落库与扣积分在同一事务内完成，重复回调不会重复扣费。
+回调使用 HMAC-SHA256 签名校验（`KIE_WEBHOOK_HMAC_KEY`，图片与视频回调共用），落库与扣积分在同一事务内完成，重复回调不会重复扣费。
 
 
 
@@ -1086,7 +1085,7 @@ GET /api/library/all?page=1&limit=30&search=关键词&type=all|characters|storyb
 4. 部署完成
 
 > 部署后需要确认三件事：
-> - 回调地址可公网访问——`KIE_WEBHOOK_URL` / `KIE_VEO_WEBHOOK_URL` / `KIE_VIDEO_WEBHOOK_URL` / `FAL_COMPOSE_WEBHOOK_URL` 指向线上域名，否则生成结果无法回写
+> - 回调地址可公网访问——`KIE_WEBHOOK_URL` / `KIE_VIDEO_WEBHOOK_URL` / `FAL_COMPOSE_WEBHOOK_URL` 指向线上域名，否则生成结果无法回写
 > - 素材搬运任务由 Trigger.dev 承担，`.github/workflows/trigger-deploy.yml` 在 `main` 分支自动部署，需要 `TRIGGER_API_KEY` / `TRIGGER_API_URL`
 > - 配置 `R2_*` 后，生成的素材会由 `trigger/migrate-assets.ts` 异步搬运到自有存储并替换为永久地址
 
@@ -1122,10 +1121,8 @@ GITHUB_SECRET
 # AI 服务
 KIE_API_KEY
 KIE_WEBHOOK_URL
-KIE_VEO_WEBHOOK_URL
 KIE_VIDEO_WEBHOOK_URL
 KIE_WEBHOOK_HMAC_KEY
-KIE_VEO_WEBHOOK_HMAC_KEY
 DEEPSEEK_API_KEY
 DEEPSEEK_BASE_URL
 
@@ -1257,7 +1254,7 @@ Creative Input → AI Script Generation → Character Design → Storyboard → 
 - **Custom Character Generation**: AI generates consistent character designs from text descriptions, with support for custom uploads and regeneration
 - **Storyboard Generation**: Automatically generates high-fidelity storyboards with composition, lighting, atmosphere, and other details
 - **Multi-format Output**: Supports 16:9 (landscape) and 9:16 (portrait)
-- **Multi-model Support**: Integrates Veo, Kling, Seedance, Wan, and other AI video generation models
+- **Multi-model Support**: Integrates Seedance, Kling, Wan, HappyWan, HappyHorse, Gemini Omni, MiniMax, and other AI video generation models
 
 
 
@@ -1324,7 +1321,7 @@ Key design: state and actions are distributed through `WorkflowProvider` (`useWo
 
 - Input: User prompt, duration, aspect ratio, video style, video model, reference images
 - Calls `generate-story-details` to generate structured JSON: title, scene list, character list (including main character descriptions and storyboard/video prompts)
-- Built-in segment duration rules: determines per-segment duration based on `videoModel` (Veo fixed 8s; Seedance 2.5 supports 4-30s; Seedance 2.0 series 4-15s; Wan 3.0 supports 2-30s, etc.)
+- Built-in segment duration rules: determines per-segment duration based on `videoModel` (Seedance 2.5 supports 4-30s; Seedance 2.0 series 4-15s; Kling 4.0 3-30s, Flash 3-20s; Wan 3.0 2-30s; HappyWan 2-45s; HappyHorse 3-15s; Gemini Omni 1.2 Flash 3-15s (first-last-frame 3-10s); MiniMax H3 4-15s, etc.)
 - Uses `tryParsePossiblyMalformedJson` from `workflow-script-parser.ts` to handle non-strict JSON output from LLMs
 
 **Step 2: Character Generation (Parallel)**
@@ -1345,7 +1342,7 @@ Key design: state and actions are distributed through `WorkflowProvider` (`useWo
 
 - Calls `generateSceneVideoForScene` to generate videos for each scene based on storyboards
 - Parameters: `aspectRatio`, `duration`, `videoStyle`, `videoModel`
-- Multimodal reference: uploaded videos/audio passed as `videoUrls` / `audioUrls`, only compatible with the Seedance family, Kling 4.0 / 4.0 Flash and Gemini Omni 1.2 Flash (`MEDIA_COMPATIBLE_MODELS`); Kling 4.0 Flash and Gemini Omni do not accept standalone audio
+- Multimodal reference: uploaded videos/audio passed as `videoUrls` / `audioUrls`, only compatible with the Seedance family, Kling 4.0 / 4.0 Flash, HappyWan / HappyWan Prime and Gemini Omni 1.2 Flash (`MEDIA_COMPATIBLE_MODELS`); Kling 4.0 Flash and Gemini Omni do not accept standalone audio
 - In first-last frame mode, last frame image passed as `additionalImageUrls`
 - Real-time updates: each completed video immediately displays
 
@@ -1405,7 +1402,7 @@ The UI panel provides complete generation parameter controls:
 
 | Parameter | Options                                                                                                                                                          |
 | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Video Model | auto / seedance25 / seedance25Flash / seedance2Fast / seedance2Mini / seedance2 / kling3 / kling4Flash / wan30 / wan30Prime / veo31Fast / veo31Lite / veo31Quality / geminiOmni / happyHorse / minimaxH3 |
+| Video Model | auto / seedance25 / seedance25Flash / seedance2Fast / seedance2Mini / seedance2 / kling3 / kling4Flash / happyWan / happyWanPrime / wan30 / wan30Prime / geminiOmni / happyHorse / minimaxH3 |
 | Generation Mode | auto (normal) / first-last-frame                                                                                                                                |
 | Aspect Ratio | 16:9 / 9:16                                                                                                                                                     |
 | Duration | auto / 15s / 30s / 60s                                                                                                                                          |
@@ -1422,7 +1419,7 @@ After uploading video/audio, the app calls `probeMediaUrl` to inspect metadata a
 
 | Model family | Video count | Max file size | Total duration | Audio |
 | --- | --- | --- | --- | --- |
-| Seedance family | ≤ 3 | 50MB | ≤ 15s | ≤ 3 files, 15MB, ≤ 15s |
+| Seedance family / HappyWan | ≤ 3 | 50MB | ≤ 15s | ≤ 3 files, 15MB, ≤ 15s |
 | Kling 4.0 | ≤ 5 | 200MB | ≤ 150s | ≤ 3 files, 15MB, ≤ 90s |
 | Kling 4.0 Flash | ≤ 5 | 200MB | ≤ 20s | Not supported |
 | Gemini Omni 1.2 Flash | ≤ 1 | 200MB | ≤ 15s | Not supported |
@@ -1523,7 +1520,7 @@ Each project automatically saves complete generation parameters for tracing and 
 | `aspectRatio` | Aspect ratio (16:9 / 9:16) |
 | `duration` | Total video duration (auto / 15s / 30s / 60s) |
 | `videoStyle` | Video style (auto / anime / hollywood / ads) |
-| `videoModel` | Video model (auto / seedance25 / kling3 / veo31Fast, 15 models total) |
+| `videoModel` | Video model (auto / seedance25 / kling3 / happyWan, 14 models total) |
 | `generationMode` | Generation mode (auto / first-last-frame) |
 | `currentStep` | Current step |
 | `status` | Project status (stored as `draft` / `completed`; anything not completed is shown as "In Progress") |
@@ -1733,7 +1730,7 @@ Each asset in the detail page supports one-click download:
 
 ### AI Services
 
-- **Kie.ai** - Video generation across Veo 3.1, Seedance 2.0/2.5, Kling 4.0, Wan 3.0, MiniMax H3, Gemini Omni 1.2 Flash, HappyHorse and more
+- **Kie.ai** - Video generation across Seedance 2.0/2.5, Kling 4.0, Wan 3.0, HappyWan, MiniMax H3, Gemini Omni 1.2 Flash, HappyHorse and more
 - **FAL AI** - Splices scene videos into the final cut
 - **DeepSeek** - AI script generation (`deepseek-flash`, OpenAI-compatible endpoint, thinking disabled for stable structured JSON)
 
@@ -1803,10 +1800,8 @@ GITHUB_SECRET="..."
 # AI Services
 KIE_API_KEY="your-kie-api-key"
 KIE_WEBHOOK_URL="https://your-domain/api/ai/kie/webhook"
-KIE_VEO_WEBHOOK_URL="https://your-domain/api/ai/kie/veo-webhook"
 KIE_VIDEO_WEBHOOK_URL="https://your-domain/api/ai/kie/video-webhook"
-KIE_WEBHOOK_HMAC_KEY="..."          # HMAC key for image callbacks
-KIE_VEO_WEBHOOK_HMAC_KEY="..."      # HMAC key for Veo video callbacks
+KIE_WEBHOOK_HMAC_KEY="..."          # HMAC key shared by image and video callbacks
 DEEPSEEK_API_KEY="your-deepseek-api-key"
 DEEPSEEK_BASE_URL="https://api.deepseek.com"   # Optional, OpenAI-compatible endpoint
 
@@ -1841,10 +1836,13 @@ TRIGGER_API_URL="https://api.trigger.dev"
 
 # SEO and analytics (optional)
 NEXT_PUBLIC_GA_ID="G-..."
+NEXT_PUBLIC_BAIDU_ANALYTICS_ID="..."
 GOOGLE_SITE_VERIFICATION="..."
 BING_SITE_VERIFICATION="..."
+YANDEX_VERIFICATION="..."
 BAIDU_SITE_VERIFICATION="..."
 NEXT_PUBLIC_UMAMI_WEBSITE_ID="..."
+NEXT_PUBLIC_UMAMI_SCRIPT_URL="https://cloud.umami.is/script.js"   # optional, default
 
 # App
 NEXT_PUBLIC_APP_URL="http://localhost:3000"
@@ -2030,17 +2028,16 @@ Video generation is billed as `points per second × video duration`:
 | Seedance 2.5 Flash | 6 | 30 | 60 | 90 |
 | Kling 4.0 | 4 | 20 | 40 | 60 |
 | Wan 3.0 Prime | 4 | 20 | 40 | 60 |
+| HappyWan Prime | 4 | 20 | 40 | 60 |
 | Kling 4.0 Flash | 3 | 15 | 30 | 45 |
 | Seedance 2.0 | 3 | 15 | 30 | 45 |
-| Veo 3.1 Quality | 3 | 15 | 30 | 45 |
 | Wan 3.0 | 3 | 15 | 30 | 45 |
+| HappyWan | 3 | 15 | 30 | 45 |
 | MiniMax H3 | 2.5 | 12.5 | 25 | 37.5 |
 | Seedance 2.0 Fast | 2 | 10 | 20 | 30 |
-| Veo 3.1 Fast | 2 | 10 | 20 | 30 |
 | HappyHorse | 2 | 10 | 20 | 30 |
 | Gemini Omni 1.2 Flash | 2 | 10 | 20 | 30 |
 | Seedance 2.0 Mini | 1.5 | 7.5 | 15 | 22.5 |
-| Veo 3.1 Lite | 1 | 5 | 10 | 15 |
 
 Image and script steps: 1 credit for the script, 1 credit per character image, 1 credit per storyboard image. Final video composition is free.
 
@@ -2135,14 +2132,14 @@ POST /api/ai/kie/generate-story-video
   videoModel?: string,            // Video model
   videoStyle?: string,            // Video style
   additionalImageUrls?: string[], // Additional images (last frame, etc.)
-  generationType?: string,        // Generation mode (Veo only: FIRST_AND_LAST_FRAMES_2_VIDEO / REFERENCE_2_VIDEO)
-  videoUrls?: string[],           // Reference videos (Seedance / Kling / Gemini)
-  audioUrls?: string[],           // Reference audio (Seedance / Kling)
+  generationType?: string,        // Generation mode (first-last-frame etc., e.g. first-last-frame / FIRST_AND_LAST_FRAMES_2_VIDEO)
+  videoUrls?: string[],           // Reference videos (Seedance / Kling / HappyWan / Gemini)
+  audioUrls?: string[],           // Reference audio (Seedance / Kling / HappyWan)
   projectId?, versionId?, versionGroupId?, sceneIndex?, sceneId?, webhookUrl?
 }
 ```
 
-Routes to the matching Kie.ai model by `videoModel` (Veo uses `/veo/generate`, the others use `jobs/createTask`). Credits are charged as `points per second × duration` when the webhook persists the result.
+Routes to the matching Kie.ai model by `videoModel` (all via `jobs/createTask`). Credits are charged as `points per second × duration` when the webhook persists the result.
 
 
 
@@ -2199,11 +2196,10 @@ Uses the FAL FFmpeg API to splice the scene videos into the final cut (video tra
 | Callback URL | Purpose |
 | --- | --- |
 | `POST /api/ai/kie/webhook` | Character image and storyboard image results |
-| `POST /api/ai/kie/veo-webhook` | Veo 3.1 video results |
-| `POST /api/ai/kie/video-webhook` | Kling / Seedance / Wan / HappyHorse / Gemini / MiniMax video results |
+| `POST /api/ai/kie/video-webhook` | Kling / Seedance / Wan / HappyWan / HappyHorse / Gemini / MiniMax video results |
 | `POST /api/ai/fal/compose-webhook` | Final video composition result |
 
-Callbacks are verified with an HMAC-SHA256 signature (`KIE_WEBHOOK_HMAC_KEY` / `KIE_VEO_WEBHOOK_HMAC_KEY`). The asset write and the credit deduction happen in one transaction, so duplicate callbacks never charge twice.
+Callbacks are verified with an HMAC-SHA256 signature (`KIE_WEBHOOK_HMAC_KEY`, shared by image and video callbacks). The asset write and the credit deduction happen in one transaction, so duplicate callbacks never charge twice.
 
 
 
@@ -2277,7 +2273,7 @@ Returns a unified list of characters, storyboards, scene videos, and manually up
 4. Deployment complete
 
 > Three things to verify after deployment:
-> - The callback URLs must be reachable from the public internet — `KIE_WEBHOOK_URL` / `KIE_VEO_WEBHOOK_URL` / `KIE_VIDEO_WEBHOOK_URL` / `FAL_COMPOSE_WEBHOOK_URL` must point to the production domain, otherwise results are never written back
+> - The callback URLs must be reachable from the public internet — `KIE_WEBHOOK_URL` / `KIE_VIDEO_WEBHOOK_URL` / `FAL_COMPOSE_WEBHOOK_URL` must point to the production domain, otherwise results are never written back
 > - Asset migration runs on Trigger.dev; `.github/workflows/trigger-deploy.yml` deploys it on pushes to `main` and needs `TRIGGER_API_KEY` / `TRIGGER_API_URL`
 > - Once `R2_*` is configured, generated assets are migrated to your own storage by `trigger/migrate-assets.ts` and rewritten to permanent URLs
 
@@ -2313,10 +2309,8 @@ GITHUB_SECRET
 # AI Services
 KIE_API_KEY
 KIE_WEBHOOK_URL
-KIE_VEO_WEBHOOK_URL
 KIE_VIDEO_WEBHOOK_URL
 KIE_WEBHOOK_HMAC_KEY
-KIE_VEO_WEBHOOK_HMAC_KEY
 DEEPSEEK_API_KEY
 DEEPSEEK_BASE_URL
 

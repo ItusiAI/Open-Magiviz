@@ -299,7 +299,7 @@ export const videoProjects = pgTable('video_projects', {
   duration: text('duration').default('auto'),        // 时长
   // 视频风格：auto/anime/hollywood/ads
   videoStyle: text('videoStyle'),
-  // 视频模型：auto/veo31Fast/veo31Lite/veo31Quality/seedance25/seedance25Flash/seedance2Fast/seedance2Mini/seedance2/kling3/kling4Flash/wan30/wan30Prime/geminiOmni/minimaxH3（geminiOmni=Gemini Omni 1.2 Flash，2积分/s，仅视频输入）/geminiOmni（geminiOmni=Gemini Omni 1.2 Flash，2积分/s，仅视频输入）
+  // 视频模型：auto/seedance25/seedance25Flash/seedance2Fast/seedance2Mini/seedance2/kling3/kling4Flash/wan30/wan30Prime/geminiOmni/minimaxH3（geminiOmni=Gemini Omni 1.2 Flash，2积分/s，仅视频输入）/geminiOmni（geminiOmni=Gemini Omni 1.2 Flash，2积分/s，仅视频输入）
   videoModel: text('videoModel').default('auto'),
   // 生成模式：auto/first-last-frame
   generationMode: text('generationMode').default('auto'),

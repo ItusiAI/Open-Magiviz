@@ -1,6 +1,7 @@
 "use client"
 
 import { ArrowRight, PlayCircle, FileText, User, LayoutGrid, Video } from 'lucide-react'
+import { SiGithub } from 'react-icons/si'
 import { motion } from 'motion/react'
 import { useTranslations } from 'next-intl'
 
@@ -41,6 +42,15 @@ export function Hero() {
               {t("cta.primary")}
               <ArrowRight className="w-5 h-5" />
             </button>
+            <a
+              href="https://github.com/ItusiAI/Open-Magiviz"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="bg-card text-foreground font-headline font-bold px-10 py-5 rounded-xl flex items-center gap-3 border border-border hover:border-primary hover:text-primary hover:translate-y-[-2px] transition-all shadow-sm cursor-pointer"
+            >
+              <SiGithub className="w-5 h-5" />
+              {t("cta.github")}
+            </a>
           </div>
         </motion.div>
 
