@@ -6,6 +6,7 @@ import { saveGeneratedImage } from '@/lib/image-generation-result'
 import { db } from '@/lib/db'
 import { aiGenerationTasks } from '@/lib/schema'
 import { v4 as uuidv4 } from 'uuid'
+import { getProvider, type CharacterGenerationInput } from '@/lib/ai-providers'
 
 /**
  * POST /api/ai/kie/generate-character-image
@@ -42,11 +43,11 @@ const KIE_API_URL = "https://api.kie.ai/api/v1/jobs/createTask"
 const KIE_QUERY_URL = "https://api.kie.ai/api/v1/jobs/recordInfo"
 const KIE_API_KEY = process.env.KIE_API_KEY!
 
-// Webhook URL - 如果配置了环境变量则使用
-const WEBHOOK_URL = process.env.KIE_WEBHOOK_URL
+// Webhook URL - 图片和视频统一回调
+const WEBHOOK_URL = process.env.KIE_UNIFIED_WEBHOOK_URL || process.env.KIE_WEBHOOK_URL
 
 // 生成单个主角图片
-async function generateSingleCharacter(
+async function generateWithKieCharacter(
   prompt: string,
   aspectRatio?: string,
   webhookUrl?: string,
@@ -200,6 +201,43 @@ async function generateSingleCharacter(
 
   if (userId) await saveGeneratedImage(taskId, images[0].url)
   return { success: true, images, requestId: taskId }
+}
+
+/**
+ * 主角图生成入口。
+ * 默认走原有 Kie.ai 实现；通过 CHARACTER_IMAGE_PROVIDER / AI_GENERATION_PROVIDER
+ * 切换到其它 provider 时，这里把参数转成统一契约后交给对应实现。
+ */
+async function generateSingleCharacter(
+  prompt: string,
+  aspectRatio?: string,
+  webhookUrl?: string,
+  userId?: string,
+  projectId?: string,
+  itemId?: string,
+  versionId?: string,
+  versionGroupId?: string,
+  referenceImage?: string,
+): Promise<{ success: boolean; images?: any[]; requestId?: string; error?: string }> {
+  const provider = getProvider('character')
+  if (provider.mode === 'kie-native') {
+    return generateWithKieCharacter(prompt, aspectRatio, webhookUrl, userId, projectId, itemId, versionId, versionGroupId, referenceImage)
+  }
+
+  const input: CharacterGenerationInput = {
+    prompt,
+    aspectRatio,
+    referenceImage,
+    webhookUrl,
+    userId,
+    projectId,
+    itemId,
+    versionId,
+    versionGroupId,
+    pointsAmount: 1,
+    pointsDescription: 'Generate character',
+  }
+  return provider.generateCharacter!(input)
 }
 
 export async function POST(request: NextRequest) {

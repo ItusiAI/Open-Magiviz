@@ -6,6 +6,7 @@ import { saveSceneVideo } from '@/lib/video-generation-result'
 import { db } from '@/lib/db'
 import { aiGenerationTasks } from '@/lib/schema'
 import { v4 as uuidv4 } from 'uuid'
+import { getProvider, type VideoGenerationInput } from '@/lib/ai-providers'
 
 /**
  * POST /api/ai/kie/generate-story-video
@@ -28,7 +29,7 @@ import { v4 as uuidv4 } from 'uuid'
  *                                              happyHorse: HappyHorse（2积分/s，默认 720p，调用 HappyHorse 1.1 接口）
  *                                              wan30: Wan 3.0（3积分/s，2-30s，默认 720p，支持首尾帧，audio on）
  *                                              wan30Prime: Wan 3.0 Prime（4积分/s，2-30s，默认 720p，支持首尾帧，audio on）
- *                                              minimaxH3: MiniMax H3（2.5积分/s，4-15s，支持首尾帧，768p）
+ *                                              minimaxH3: MiniMax H3（2.5积分/s，4-15s，支持首尾帧，768P）
  *   videoStyle?: string,                 // 可选：视频风格（auto, anime, ads, hollywood）
  *                                              anime: 动漫 → seedance2Fast（2pts/s）
  *                                              ads: 广告 → seedance2（3pts/s）
@@ -55,7 +56,7 @@ import { v4 as uuidv4 } from 'uuid'
  * - videoModel === 'happyHorse' -> HappyHorse（2积分/s，默认 720p，调用 HappyHorse 1.1 接口）
  * - videoModel === 'wan30' -> Wan 3.0（3积分/s，2-30s，默认 720p，audio on，model=wan/3-0-video）
  * - videoModel === 'wan30Prime' -> Wan 3.0 Prime（4积分/s，2-30s，默认 720p，audio on，model=wan/3-0-video-prime）
- * - videoModel === 'minimaxH3' -> MiniMax H3（2.5积分/s，4-15s，支持首尾帧，768p）
+ * - videoModel === 'minimaxH3' -> MiniMax H3（2.5积分/s，4-15s，支持首尾帧，768P）
  * - videoStyle 仅用于增强 prompt（已选模型时）或决定路由（未选模型时）
  *
  *
@@ -88,9 +89,13 @@ const KIE_GEMINI_OMNI_DETAIL_URL = "https://api.kie.ai/api/v1/jobs/get"
 // Kie.ai MiniMax H3 API 配置
 const KIE_MINIMAX_API_URL = "https://api.kie.ai/api/v1/jobs/createTask"
 const KIE_MINIMAX_DETAIL_URL = "https://api.kie.ai/api/v1/jobs/get"
+// MiniMax H3 输出分辨率固定 768P（文档可选 768P / 2K，默认 2K，这里按产品要求用 768P）
+const MINIMAX_RESOLUTION = '768P'
+// MiniMax H3 prompt 长度上限（文档：1-7000 字符）
+const MINIMAX_MAX_PROMPT_LENGTH = 7000
 
-// Webhook URL - Kling 4.0 / Seedance 2.0 Fast / Wan 3.0 / HappyHorse 共用环境变量
-const KLING_WEBHOOK_URL = process.env.KIE_VIDEO_WEBHOOK_URL || process.env.KIE_KLING_WEBHOOK_URL
+// Kie.ai 统一 Webhook URL（图片/视频共用一个回调入口）
+const KLING_WEBHOOK_URL = process.env.KIE_UNIFIED_WEBHOOK_URL || process.env.KIE_WEBHOOK_URL
 
 /**
  * 生成单个剧情视频
@@ -104,13 +109,13 @@ const KLING_WEBHOOK_URL = process.env.KIE_VIDEO_WEBHOOK_URL || process.env.KIE_K
  *   - videoModel='kling4Flash' -> Kling 4.0 Flash（3积分/s，3-20s，720p，model=kling-4.0/flash-reference-to-video，支持图片/视频参考，不支持独立音频）
  *   - videoModel='wan30'      -> Wan 3.0（3积分/s，2-30s，默认 720p，audio on，model=wan/3-0-video）
  *   - videoModel='wan30Prime' -> Wan 3.0 Prime（4积分/s，2-30s，默认 720p，audio on，model=wan/3-0-video-prime）
- *   - videoModel='minimaxH3'  -> MiniMax H3（2.5积分/s，4-15s，支持首尾帧，768p）
+ *   - videoModel='minimaxH3'  -> MiniMax H3（2.5积分/s，4-15s，支持首尾帧，768P）
  * videoStyle 回退路由（仅在 videoModel='auto' 时生效）：
  *   - anime -> seedance2Fast（2pts/s）
  *   - ads   -> seedance2（3pts/s）
  *   - hollywood/其他 -> seedance2Fast（2pts/s）
  */
-async function generateSingleVideo(
+async function generateWithKieVideo(
   imageUrl: string,
   prompt: string,
   aspectRatio?: string,
@@ -208,7 +213,7 @@ async function generateSingleVideo(
     return geminiResult
   }
 
-  // MiniMax H3 - 4积分/s, 4-15s, 支持首尾帧
+  // MiniMax H3 - 2.5积分/s, 4-15s, 支持首尾帧
   if (routeTo === 'minimaxH3') {
     const minimaxResult = await generateWithMinimaxH3(imageUrl, prompt, aspectRatio, duration, webhookUrl, userId, projectId, sceneIndex, sceneId, versionId, versionGroupId, additionalImageUrls)
     return minimaxResult
@@ -217,14 +222,75 @@ async function generateSingleVideo(
   // 兜底返回错误（理论上不会执行到这里）
   return { success: false, error: `Unsupported model: ${routeTo}` }
 }
+
+/** 剧情视频生成入口：默认 Kie.ai，可通过环境变量切换到其它 provider。 */
+async function generateSingleVideo(
+  imageUrl: string,
+  prompt: string,
+  aspectRatio?: string,
+  duration?: string,
+  videoModel?: string,
+  videoStyle?: string,
+  webhookUrl?: string,
+  userId?: string,
+  projectId?: string,
+  sceneIndex?: number,
+  sceneId?: string,
+  versionId?: string,
+  versionGroupId?: string,
+  additionalImageUrls?: string[],
+  generationType?: string,
+  referenceVideoUrls?: string[],
+  referenceAudioUrls?: string[],
+): Promise<{ success: boolean; videoUrl?: string; requestId?: string; error?: string }> {
+  const provider = getProvider('video')
+  if (provider.mode === 'kie-native') {
+    return generateWithKieVideo(
+      imageUrl, prompt, aspectRatio, duration, videoModel, videoStyle, webhookUrl,
+      userId, projectId, sceneIndex, sceneId, versionId, versionGroupId,
+      additionalImageUrls, generationType, referenceVideoUrls, referenceAudioUrls,
+    )
+  }
+
+  const effectiveModel = ['seedance25', 'seedance25Flash', 'seedance2Fast', 'seedance2Mini', 'seedance2', 'kling3', 'kling4Flash', 'happyHorse', 'happyWan', 'happyWanPrime', 'wan30', 'wan30Prime', 'geminiOmni', 'minimaxH3'].includes(videoModel || '') ? videoModel : null
+  const routeTo = effectiveModel
+    || (videoStyle === 'anime' ? 'seedance2Fast' : videoStyle === 'ads' ? 'seedance2' : videoStyle && videoStyle !== 'auto' ? 'seedance2Fast' : null)
+    || 'seedance2Fast'
+  const pointsPerSecond = routeTo === 'happyWanPrime' ? 4 : routeTo === 'happyWan' ? 3 : routeTo === 'seedance25Flash' ? 6 : routeTo === 'seedance25' ? 9 : routeTo === 'kling3' ? 4 : routeTo === 'kling4Flash' ? 3 : routeTo === 'seedance2Mini' ? 1.5 : routeTo === 'seedance2' ? 3 : routeTo === 'wan30' ? 3 : routeTo === 'wan30Prime' ? 4 : routeTo === 'happyHorse' ? 2 : routeTo === 'geminiOmni' ? 2 : routeTo === 'minimaxH3' ? 2.5 : 2
+  const pointsAmount = Math.round(getDurationSeconds(duration) * pointsPerSecond)
+
+  const input: VideoGenerationInput = {
+    imageUrl,
+    prompt,
+    aspectRatio,
+    duration,
+    videoModel,
+    videoStyle,
+    webhookUrl,
+    userId,
+    projectId,
+    sceneIndex,
+    sceneId,
+    versionId,
+    versionGroupId,
+    additionalImageUrls,
+    generationType,
+    referenceVideoUrls,
+    referenceAudioUrls,
+    pointsAmount,
+    pointsDescription: 'Generate story video',
+  }
+  return provider.generateVideo!(input)
+}
+
 /**
  * 从 duration 字符串中提取秒数（例如 "4s" -> 4, "6s" -> 6, "8s" -> 8）
  */
-function getDurationSeconds(duration?: string): number {
-  if (!duration || typeof duration !== 'string') {
-    return 8 // 默认 8 秒
-  }
-  const match = duration.match(/^(\d+)s?$/i)
+function getDurationSeconds(duration?: string | number): number {
+  if (duration == null) return 8
+  const raw = typeof duration === 'number' ? `${duration}s` : duration
+  if (typeof raw !== 'string') return 8
+  const match = raw.match(/^(\d+)s?$/i)
   if (match) {
     const seconds = parseInt(match[1], 10)
     return seconds > 0 ? seconds : 8
@@ -1059,7 +1125,7 @@ async function generateWithHappyHorse(
 
   // 构建 webhook URL
   const finalWebhookUrl = webhookUrl || KLING_WEBHOOK_URL || (process.env.NEXT_PUBLIC_APP_URL
-    ? new URL('/api/ai/kie/video-webhook', process.env.NEXT_PUBLIC_APP_URL).href
+    ? new URL('/api/ai/kie/webhook', process.env.NEXT_PUBLIC_APP_URL).href
     : undefined)
 
   // 构建请求体
@@ -1447,8 +1513,9 @@ async function generateWithGeminiOmni(
 
 /**
  * 使用 Kie.ai MiniMax H3 生成视频（图生视频/首尾帧视频）
- * videoModel='minimaxH3' 时使用此函数（2.5积分/s，4-15s，768p）
- * 支持首尾帧模式：如果提供了 additionalImageUrls，会使用 first_frame_url + last_frame_url
+ * videoModel='minimaxH3' 时使用此函数（2.5积分/s，4-15s，768P）
+ * 支持首尾帧模式：first_frame_url / last_frame_url 至少提供一个（additionalImageUrls[0] 作为尾帧）
+ * 输出分辨率固定 768P（MINIMAX_RESOLUTION），API 文档也支持 2K
  * API文档: https://docs.kie.ai/cn/market/minimax-h3/image-to-video
  */
 async function generateWithMinimaxH3(
@@ -1465,40 +1532,34 @@ async function generateWithMinimaxH3(
   versionGroupId?: string,
   additionalImageUrls?: string[]
 ): Promise<{ success: boolean; videoUrl?: string; requestId?: string; error?: string }> {
-  if (!imageUrl || !imageUrl.trim()) {
-    return { success: false, error: "Image URL is required for MiniMax H3" }
+  // 首帧/尾帧：至少提供其一（文档要求 first_frame_url 或 last_frame_url 二选一）
+  const firstFrameUrl = imageUrl?.trim() || ''
+  const lastFrameUrl = additionalImageUrls?.[0]?.trim() || ''
+  if (!firstFrameUrl && !lastFrameUrl) {
+    return { success: false, error: "MiniMax H3 requires at least first_frame_url or last_frame_url" }
   }
 
   if (!prompt || !prompt.trim()) {
     return { success: false, error: "Prompt is required" }
   }
 
-  // MiniMax H3 支持的画面比例
-  const validAspectRatios = ['1:1', '4:3', '3:4', '16:9', '9:16', '21:9']
-  const aspectRatioParam = validAspectRatios.includes(aspectRatio || '') ? aspectRatio! : '16:9'
+  // prompt 长度限制 1-7000 字符
+  const promptParam = prompt.trim().slice(0, MINIMAX_MAX_PROMPT_LENGTH)
 
-  // 验证时长 (4-15秒)
+  // 验证时长 (4-15秒的整数)
   const durationSeconds = parseInt(String(duration || '6').replace(/s$/i, ''), 10)
   const durationParam = (!isNaN(durationSeconds) && durationSeconds >= 4 && durationSeconds <= 15)
     ? durationSeconds
     : 6
 
-  // 获取尾帧图片
-  const lastFrameUrl = additionalImageUrls?.[0] || ''
-
-  // MiniMax H3 至少需要首帧或尾帧图片
-  if (!imageUrl && !lastFrameUrl) {
-    return { success: false, error: "MiniMax H3 requires at least first_frame_url or last_frame_url" }
-  }
-
   const kieRequestBody: any = {
     model: "minimax-h3/image-to-video",
     input: {
-      prompt: prompt,
-      first_frame_url: imageUrl || undefined,
+      prompt: promptParam,
+      first_frame_url: firstFrameUrl || undefined,
       last_frame_url: lastFrameUrl || undefined,
       duration: durationParam,
-      resolution: '768p',
+      resolution: MINIMAX_RESOLUTION,
     }
   }
 
@@ -1510,14 +1571,16 @@ async function generateWithMinimaxH3(
 
   const taskType = 'minimax_h3_video'
   const pointsPerSecond = 2.5
-  const pointsAmount = durationParam * pointsPerSecond
+  // ai_generation_tasks.pointsAmount 是 integer 列，按秒计费可能出现小数（如 7s × 2.5 = 17.5），必须取整
+  const pointsAmount = Math.round(durationParam * pointsPerSecond)
 
   console.log(`[generate-story-video] [MiniMax H3] 创建视频任务:`, {
     imageUrl: imageUrl ? imageUrl.substring(0, 50) + '...' : 'none',
     lastFrameUrl: lastFrameUrl ? lastFrameUrl.substring(0, 50) + '...' : 'none',
     hasLastFrame: !!lastFrameUrl,
-    promptLength: prompt.length,
+    promptLength: promptParam.length,
     duration: durationParam,
+    resolution: MINIMAX_RESOLUTION,
     pointsPerSecond,
     useWebhook: !!finalWebhookUrl
   })
@@ -1635,11 +1698,22 @@ async function pollMinimaxH3VideoStatus(
       if (queryData.code === 200 && queryData.data) {
         const taskData = queryData.data
         const successFlag = taskData.successFlag
+        const taskState = taskData.state
 
         // 成功
-        if (successFlag === 1) {
+        if (successFlag === 1 || taskState === 'success') {
+          // 文档回调结构：data.resultJson 为 JSON 字符串，内含 resultUrls
+          let result: any = taskData.result || {}
+          if (taskData.resultJson) {
+            try {
+              result = typeof taskData.resultJson === 'string' ? JSON.parse(taskData.resultJson) : taskData.resultJson
+            } catch {
+              console.error('[generate-story-video] [MiniMax H3] resultJson 解析失败:', taskData.resultJson)
+            }
+          }
           const response = taskData.response || {}
-          const videoUrl = response.videoUrl || response.url || (response.urls && response.urls[0])
+          const videoUrl = result.resultUrls?.[0] || result.videoUrl
+            || response.videoUrl || response.url || (response.urls && response.urls[0])
 
           if (videoUrl) {
             console.log(`[generate-story-video] [MiniMax H3] 生成成功:`, { taskId, videoUrl })
@@ -1648,9 +1722,9 @@ async function pollMinimaxH3VideoStatus(
         }
 
         // 失败
-        if (successFlag === 2 || successFlag === 3) {
-          const errorMsg = taskData.response?.errorMessage || taskData.response?.error || 'Video generation failed'
-          console.error(`[generate-story-video] [MiniMax H3] 生成失败:`, { taskId, successFlag, errorMsg })
+        if (successFlag === 2 || successFlag === 3 || taskState === 'fail') {
+          const errorMsg = taskData.failMsg || taskData.response?.errorMessage || taskData.response?.error || 'Video generation failed'
+          console.error(`[generate-story-video] [MiniMax H3] 生成失败:`, { taskId, successFlag, taskState, errorMsg })
           return { success: false, error: errorMsg, requestId: taskId }
         }
       }

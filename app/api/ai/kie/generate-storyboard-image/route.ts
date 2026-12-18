@@ -6,6 +6,7 @@ import { saveGeneratedImage } from '@/lib/image-generation-result'
 import { db } from '@/lib/db'
 import { aiGenerationTasks } from '@/lib/schema'
 import { v4 as uuidv4 } from 'uuid'
+import { getProvider, type StoryboardGenerationInput } from '@/lib/ai-providers'
 
 /**
  * POST /api/ai/kie/generate-storyboard-image
@@ -49,8 +50,8 @@ const KIE_API_URL = "https://api.kie.ai/api/v1/jobs/createTask"
 const KIE_QUERY_URL = "https://api.kie.ai/api/v1/jobs/recordInfo"
 const KIE_API_KEY = process.env.KIE_API_KEY!
 
-// Webhook URL - 如果配置了环境变量则使用
-const WEBHOOK_URL = process.env.KIE_WEBHOOK_URL
+// Webhook URL - 图片和视频统一回调
+const WEBHOOK_URL = process.env.KIE_UNIFIED_WEBHOOK_URL || process.env.KIE_WEBHOOK_URL
 
 /**
  * 生成首帧或尾帧的单个图片
@@ -251,7 +252,7 @@ async function generateFrameImage(
  * 使用 GPT Image 2 模型，默认为 2K 分辨率
  * 如果提供了 firstFramePrompt 和 lastFramePrompt，会并行生成首帧和尾帧
  */
-async function generateSingleStoryboard(
+async function generateWithKieStoryboard(
   storyboardPrompt: string,
   aspectRatio: string,
   characterImages?: string[],
@@ -432,6 +433,62 @@ async function generateSingleStoryboard(
   }
   
   return result
+}
+
+/** 分镜图生成入口：默认 Kie.ai，可通过环境变量切换到其它 provider。 */
+async function generateSingleStoryboard(
+  storyboardPrompt: string,
+  aspectRatio: string,
+  characterImages?: string[],
+  webhookUrl?: string,
+  userId?: string,
+  projectId?: string,
+  itemId?: string,
+  versionId?: string,
+  versionGroupId?: string,
+  options?: {
+    firstFramePrompt?: string
+    lastFramePrompt?: string
+    regenerateFrameType?: 'first' | 'last'
+    referenceImage?: string
+  }
+): Promise<{
+  success: boolean
+  images?: {
+    firstFrame?: { url: string }
+    lastFrame?: { url: string }
+    default?: { url: string }
+  }
+  requestId?: string
+  requestIds?: string[]
+  error?: string
+}> {
+  const provider = getProvider('storyboard')
+  if (provider.mode === 'kie-native') {
+    return generateWithKieStoryboard(
+      storyboardPrompt, aspectRatio, characterImages, webhookUrl,
+      userId, projectId, itemId, versionId, versionGroupId, options,
+    )
+  }
+
+  const hasFirstLastFrame = Boolean(options?.firstFramePrompt && options?.lastFramePrompt)
+  const pointsAmount = options?.regenerateFrameType ? 1 : hasFirstLastFrame ? 2 : 1
+
+  const input: StoryboardGenerationInput = {
+    storyboardPrompt,
+    aspectRatio,
+    characterImages,
+    webhookUrl,
+    userId,
+    projectId,
+    itemId,
+    versionId,
+    versionGroupId,
+    options,
+    pointsAmount,
+    pointsDescription: 'Generate storyboard',
+  }
+  return provider.generateStoryboard!(input)
 }
 
 /**

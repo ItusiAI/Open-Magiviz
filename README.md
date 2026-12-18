@@ -550,9 +550,39 @@ Magiviz 实现了一套**双层版本控制**：
 
 ### AI 服务
 
+- **可插拔生成服务商** - 主角图 / 分镜图 / 剧情视频可分别配置服务商，默认 Kie.ai；也可通过环境变量切换到通用 HTTP 服务商（见下方“生成服务商配置”）
 - **Kie.ai** - 集成 Seedance 2.0/2.5、Kling 4.0、Wan 3.0、HappyWan、MiniMax H3、Gemini Omni 1.2 Flash、HappyHorse 等视频模型
 - **FAL AI** - 剧情视频拼接为完整成片
 - **DeepSeek** - AI 剧情生成（`deepseek-flash`，OpenAI 兼容端点，关闭思考模式保证结构化 JSON 稳定）
+
+### 生成服务商配置
+
+主角图、分镜图、剧情视频三个能力可独立选择服务商，未配置时默认 `kie`，保持原有行为：
+
+```env
+# 能力级配置（优先）
+CHARACTER_IMAGE_PROVIDER="kie"    # character: kie | http
+STORYBOARD_IMAGE_PROVIDER="kie"   # storyboard: kie | http
+STORY_VIDEO_PROVIDER="kie"        # video: kie | http
+
+# 全局配置（能力级未配置时生效）
+AI_GENERATION_PROVIDER="kie"      # 兼容别名：AI_IMAGE_PROVIDER / AI_VIDEO_PROVIDER / GENERATION_PROVIDER
+```
+
+选择 `http` 时，服务端向通用 HTTP 接口 POST 任务，支持直接返回结果或返回任务 ID 后轮询；需在 `HTTP_PROVIDER_BASE_URL` 配置服务地址，并根据服务商实际响应映射字段名。常用变量：
+
+| 环境变量 | 说明 | 默认值 |
+| --- | --- | --- |
+| `HTTP_PROVIDER_BASE_URL` | HTTP 服务商根地址（兼容 `AI_PROVIDER_BASE_URL`） | 必填 |
+| `HTTP_PROVIDER_API_KEY` | API Key（兼容 `AI_PROVIDER_API_KEY`），也可使用 `HTTP_PROVIDER_AUTH_VALUE` 直接指定鉴权值 | 必填其一 |
+| `HTTP_PROVIDER_AUTH_HEADER` / `HTTP_PROVIDER_AUTH_SCHEME` | 鉴权请求头与前缀 | `Authorization` / `Bearer` |
+| `HTTP_PROVIDER_CHARACTER_PATH` / `HTTP_PROVIDER_STORYBOARD_PATH` / `HTTP_PROVIDER_VIDEO_PATH` | 三类能力的生成路径 | `/generate/character`、`/generate/storyboard`、`/generate/video` |
+| `HTTP_PROVIDER_QUERY_PATH` | 异步任务轮询路径 | `/status` |
+| `HTTP_PROVIDER_TIMEOUT_MS` / `HTTP_PROVIDER_POLL_INTERVAL_MS` | 总超时与轮询间隔（毫秒） | `480000` / `3000` |
+| `HTTP_PROVIDER_FORWARD_WEBHOOK` | 是否向第三方透传本站 webhook 地址 | `false` |
+| `HTTP_PROVIDER_ERROR_PATH` / `HTTP_PROVIDER_TASK_ID_PATH` / `HTTP_PROVIDER_IMAGES_PATH` / `HTTP_PROVIDER_IMAGE_URL_PATH` / `HTTP_PROVIDER_IMAGE_URLS_PATH` / `HTTP_PROVIDER_VIDEO_URL_PATH` / `HTTP_PROVIDER_REQUEST_IDS_PATH` | 自定义响应字段路径（点号分隔） | 按内置默认字段识别 |
+
+> `http` 服务商在拿到最终结果后通过 `deductPoints` 扣积分；Kie.ai 链路仍在回调中实现「落库 + 扣积分」同事务。
 
 
 
@@ -617,13 +647,19 @@ GOOGLE_CLIENT_SECRET="..."
 GITHUB_ID="..."
 GITHUB_SECRET="..."
 
-# AI 服务
+# AI 服务；未配置服务商时默认 kie
 KIE_API_KEY="your-kie-api-key"
-KIE_WEBHOOK_URL="https://your-domain/api/ai/kie/webhook"
-KIE_VIDEO_WEBHOOK_URL="https://your-domain/api/ai/kie/video-webhook"
+KIE_WEBHOOK_URL="https://your-domain/api/ai/kie/webhook"  # 图片与视频统一回调地址
+KIE_UNIFIED_WEBHOOK_URL="https://your-domain/api/ai/kie/webhook"  # 可选，优先于 KIE_WEBHOOK_URL
 KIE_WEBHOOK_HMAC_KEY="..."          # 回调签名密钥（图片/视频共用）
 DEEPSEEK_API_KEY="your-deepseek-api-key"
 DEEPSEEK_BASE_URL="https://api.deepseek.com"   # 可选，OpenAI 兼容端点
+
+# 生成服务商（可选，默认 kie）
+CHARACTER_IMAGE_PROVIDER="kie"      # kie | http
+STORYBOARD_IMAGE_PROVIDER="kie"     # kie | http
+STORY_VIDEO_PROVIDER="kie"          # kie | http
+# 也可使用 AI_GENERATION_PROVIDER / AI_IMAGE_PROVIDER / AI_VIDEO_PROVIDER / GENERATION_PROVIDER 统一配置
 
 # FAL 合成
 FAL_KEY="your-fal-key"
@@ -720,7 +756,7 @@ npm run dev
 │   └── api/
 │       ├── ai/                  # AI 相关 API
 │       │   ├── generate-story-details/   # 剧情生成（DeepSeek）
-│       │   ├── kie/             # Kie.ai 生成与回调（主角/分镜/视频/webhook）
+│       │   ├── kie/             # Kie.ai 生成与统一回调（主角/分镜/视频/webhook）
 │       │   ├── fal/             # FAL 合成与回调
 │       │   └── generate-scene-plot/      # 遗留的分镜脚本接口（当前前端未启用）
 │       ├── projects/            # 项目、版本数据、编辑接口
@@ -759,6 +795,11 @@ npm run dev
 │   └── ...
 ├── hooks/                       # 通用 Hook（useProject / useLibrary / useUserAssets）
 ├── lib/
+│   ├── ai-providers/            # 生成服务商抽象层（kie 原生 / 通用 HTTP）
+│   │   ├── config.ts            # 服务商选择与环境变量解析
+│   │   ├── http-provider.ts     # 通用 HTTP 服务商（支持任务轮询与字段映射）
+│   │   ├── index.ts             # 服务商注册表
+│   │   └── types.ts             # 统一生成契约与输入输出类型
 │   ├── auth.ts                  # 认证配置（NextAuth + Drizzle Adapter）
 │   ├── auth-utils.ts            # 当前用户 / 管理员判定
 │   ├── db.ts                    # 数据库连接（Neon）
@@ -909,7 +950,7 @@ POST /api/ai/kie/generate-character-image
 }
 ```
 
-走 Kie.ai 的 GPT Image 2（`gpt-image-2-text-to-image` / `gpt-image-2-image-to-image`），默认 2K 分辨率。每个主角 1 积分。
+走 Kie.ai 的 GPT Image 2（`gpt-image-2-text-to-image` / `gpt-image-2-image-to-image`），默认 2K 分辨率。每个主角 1 积分。可通过 `CHARACTER_IMAGE_PROVIDER` 切换到通用 HTTP 服务商。
 
 
 
@@ -921,8 +962,8 @@ POST /api/ai/kie/generate-storyboard-image
 {
   storyboardPrompt: string,          // 分镜提示词
   aspectRatio: "16:9" | "9:16",      // 必填
-  resolution?: "2K" | "4K",          // 默认 2K
-  characterImages?: string[],        // 角色图，最多 6 张
+  resolution?: "2K",               // 固定 2K
+  characterImages?: string[],        // 角色图，最多 16 张（GPT Image 2 图生图）
   referenceImage?: string,           // 场景参考图
   firstFramePrompt?: string,         // 首帧提示词（首尾帧模式）
   lastFramePrompt?: string,          // 尾帧提示词（首尾帧模式）
@@ -936,7 +977,7 @@ POST /api/ai/kie/generate-storyboard-image
 }
 ```
 
-每张图 1 积分；首尾帧模式下每个分镜生成 2 张（首帧 + 尾帧），共 2 积分。
+每张图 1 积分；首尾帧模式下每个分镜生成 2 张（首帧 + 尾帧），共 2 积分。可通过 `STORYBOARD_IMAGE_PROVIDER` 切换到通用 HTTP 服务商。
 
 
 
@@ -959,7 +1000,7 @@ POST /api/ai/kie/generate-story-video
 }
 ```
 
-按 `videoModel` 路由到对应 Kie.ai 模型（统一走 `jobs/createTask`），积分按「每秒单价 × 时长」在回调落库时扣除。
+按 `videoModel` 路由到对应 Kie.ai 模型（统一走 `jobs/createTask`）；MiniMax H3 固定 768P、提示词上限 7000 字符、支持仅首帧或仅尾帧。积分按「每秒单价 × 时长」在回调落库时扣除；可通过 `STORY_VIDEO_PROVIDER` 切换到通用 HTTP 服务商。
 
 
 
@@ -1004,7 +1045,7 @@ POST /api/ai/fal/compose-story-video
   ],
   outputFormat?: { width?: number, height?: number, fps?: number }  // 默认 1920×1080@30
 }
-// 返回 { success, videoUrl, thumbnailUrl, requestId }
+// 返回 { success, requestId }；成片地址由 /api/ai/fal/compose-webhook 回调落库
 ```
 
 用 FAL FFmpeg API 把各段剧情视频拼成成片（视频轨 + 音频轨按时间轴对齐），合成本身不额外扣积分。
@@ -1015,11 +1056,10 @@ POST /api/ai/fal/compose-story-video
 
 | 回调地址 | 用途 |
 | --- | --- |
-| `POST /api/ai/kie/webhook` | 主角图、分镜图结果 |
-| `POST /api/ai/kie/video-webhook` | Kling / Seedance / Wan / HappyWan / HappyHorse / Gemini / MiniMax 视频结果 |
+| `POST /api/ai/kie/webhook` | 主角图、分镜图及 Kling / Seedance / Wan / HappyWan / HappyHorse / Gemini / MiniMax 剧情视频结果（统一入口，按 `ai_generation_tasks.taskType` 分发） |
 | `POST /api/ai/fal/compose-webhook` | 完整视频合成结果 |
 
-回调使用 HMAC-SHA256 签名校验（`KIE_WEBHOOK_HMAC_KEY`，图片与视频回调共用），落库与扣积分在同一事务内完成，重复回调不会重复扣费。
+回调使用 HMAC-SHA256 签名校验（`KIE_WEBHOOK_HMAC_KEY`，图片与视频回调共用），Kie.ai 链路的落库与扣积分在同一事务内完成，重复回调不会重复扣费。
 
 
 
@@ -1093,7 +1133,7 @@ GET /api/library/all?page=1&limit=30&search=关键词&type=all|characters|storyb
 4. 部署完成
 
 > 部署后需要确认三件事：
-> - 回调地址可公网访问——`KIE_WEBHOOK_URL` / `KIE_VIDEO_WEBHOOK_URL` / `FAL_COMPOSE_WEBHOOK_URL` 指向线上域名，否则生成结果无法回写
+> - 回调地址可公网访问——`KIE_WEBHOOK_URL`（图片与视频统一入口）与 `FAL_COMPOSE_WEBHOOK_URL` 指向线上域名，否则生成结果无法回写；也可设置 `KIE_UNIFIED_WEBHOOK_URL` 覆盖前者
 > - 素材搬运任务由 Trigger.dev 承担，`.github/workflows/trigger-deploy.yml` 在 `main` 分支自动部署，需要 `TRIGGER_API_KEY` / `TRIGGER_API_URL`
 > - 配置 `R2_*` 后，生成的素材会由 `trigger/migrate-assets.ts` 异步搬运到自有存储并替换为永久地址
 
@@ -1128,11 +1168,29 @@ GITHUB_SECRET
 
 # AI 服务
 KIE_API_KEY
-KIE_WEBHOOK_URL
-KIE_VIDEO_WEBHOOK_URL
+KIE_WEBHOOK_URL               # 图片与视频统一回调地址
+KIE_UNIFIED_WEBHOOK_URL       # 可选，优先于 KIE_WEBHOOK_URL
 KIE_WEBHOOK_HMAC_KEY
 DEEPSEEK_API_KEY
 DEEPSEEK_BASE_URL
+
+# 生成服务商（可选，默认 kie）
+CHARACTER_IMAGE_PROVIDER      # kie | http
+STORYBOARD_IMAGE_PROVIDER     # kie | http
+STORY_VIDEO_PROVIDER          # kie | http
+AI_GENERATION_PROVIDER        # 全局配置；兼容 AI_IMAGE_PROVIDER / AI_VIDEO_PROVIDER / GENERATION_PROVIDER
+HTTP_PROVIDER_BASE_URL        # 选择 http 时必填
+HTTP_PROVIDER_API_KEY         # 或 HTTP_PROVIDER_AUTH_VALUE
+HTTP_PROVIDER_AUTH_HEADER     # 可选，默认 Authorization
+HTTP_PROVIDER_AUTH_SCHEME     # 可选，默认 Bearer
+HTTP_PROVIDER_CHARACTER_PATH  # 可选，默认 /generate/character
+HTTP_PROVIDER_STORYBOARD_PATH # 可选，默认 /generate/storyboard
+HTTP_PROVIDER_VIDEO_PATH      # 可选，默认 /generate/video
+HTTP_PROVIDER_QUERY_PATH      # 可选，默认 /status
+HTTP_PROVIDER_TIMEOUT_MS      # 可选，默认 480000
+HTTP_PROVIDER_POLL_INTERVAL_MS # 可选，默认 3000
+HTTP_PROVIDER_FORWARD_WEBHOOK # 可选，默认 false
+# 响应字段映射：HTTP_PROVIDER_ERROR_PATH / TASK_ID_PATH / IMAGES_PATH / IMAGE_URL_PATH / IMAGE_URLS_PATH / VIDEO_URL_PATH / REQUEST_IDS_PATH
 
 # FAL 合成
 FAL_KEY
@@ -1746,9 +1804,39 @@ Each asset in the detail page supports one-click download:
 
 ### AI Services
 
+- **Pluggable generation providers** - Character images, storyboard images, and scene videos can be configured independently; Kie.ai is the default, and a generic HTTP provider is also available (see "Generation Providers" below)
 - **Kie.ai** - Video generation across Seedance 2.0/2.5, Kling 4.0, Wan 3.0, HappyWan, MiniMax H3, Gemini Omni 1.2 Flash, HappyHorse and more
 - **FAL AI** - Splices scene videos into the final cut
 - **DeepSeek** - AI script generation (`deepseek-flash`, OpenAI-compatible endpoint, thinking disabled for stable structured JSON)
+
+### Generation Providers
+
+Character images, storyboard images, and scene videos each use an independently selectable provider. When unset, the default is `kie` (unchanged behavior):
+
+```env
+# Per-capability settings (highest priority)
+CHARACTER_IMAGE_PROVIDER="kie"    # character: kie | http
+STORYBOARD_IMAGE_PROVIDER="kie"   # storyboard: kie | http
+STORY_VIDEO_PROVIDER="kie"        # video: kie | http
+
+# Global setting (used when no per-capability value is set)
+AI_GENERATION_PROVIDER="kie"      # aliases: AI_IMAGE_PROVIDER / AI_VIDEO_PROVIDER / GENERATION_PROVIDER
+```
+
+With `http`, the server POSTs each job to a generic HTTP API and either accepts an immediate result or polls a task ID. Configure the base URL with `HTTP_PROVIDER_BASE_URL`; response field names can be mapped through environment variables. Common settings:
+
+| Environment variable | Description | Default |
+| --- | --- | --- |
+| `HTTP_PROVIDER_BASE_URL` | Provider base URL (alias: `AI_PROVIDER_BASE_URL`) | required |
+| `HTTP_PROVIDER_API_KEY` | API key (alias: `AI_PROVIDER_API_KEY`); alternatively set `HTTP_PROVIDER_AUTH_VALUE` for the complete auth value | one required |
+| `HTTP_PROVIDER_AUTH_HEADER` / `HTTP_PROVIDER_AUTH_SCHEME` | Auth header name and scheme | `Authorization` / `Bearer` |
+| `HTTP_PROVIDER_CHARACTER_PATH` / `HTTP_PROVIDER_STORYBOARD_PATH` / `HTTP_PROVIDER_VIDEO_PATH` | Generation paths for the three capabilities | `/generate/character`, `/generate/storyboard`, `/generate/video` |
+| `HTTP_PROVIDER_QUERY_PATH` | Polling path for async tasks | `/status` |
+| `HTTP_PROVIDER_TIMEOUT_MS` / `HTTP_PROVIDER_POLL_INTERVAL_MS` | Overall timeout and polling interval (ms) | `480000` / `3000` |
+| `HTTP_PROVIDER_FORWARD_WEBHOOK` | Whether to forward this app's webhook URL to the provider | `false` |
+| `HTTP_PROVIDER_ERROR_PATH` / `HTTP_PROVIDER_TASK_ID_PATH` / `HTTP_PROVIDER_IMAGES_PATH` / `HTTP_PROVIDER_IMAGE_URL_PATH` / `HTTP_PROVIDER_IMAGE_URLS_PATH` / `HTTP_PROVIDER_VIDEO_URL_PATH` / `HTTP_PROVIDER_REQUEST_IDS_PATH` | Custom response field paths (dot-separated) | built-in defaults |
+
+> The `http` provider deducts credits via `deductPoints` once it receives a final result; the Kie.ai flow keeps persistence and credit deduction in a single webhook transaction.
 
 
 
@@ -1813,13 +1901,19 @@ GOOGLE_CLIENT_SECRET="..."
 GITHUB_ID="..."
 GITHUB_SECRET="..."
 
-# AI Services
+# AI services; kie is the default when no provider is configured
 KIE_API_KEY="your-kie-api-key"
-KIE_WEBHOOK_URL="https://your-domain/api/ai/kie/webhook"
-KIE_VIDEO_WEBHOOK_URL="https://your-domain/api/ai/kie/video-webhook"
+KIE_WEBHOOK_URL="https://your-domain/api/ai/kie/webhook"  # Unified callback for images and videos
+KIE_UNIFIED_WEBHOOK_URL="https://your-domain/api/ai/kie/webhook"  # Optional; takes precedence over KIE_WEBHOOK_URL
 KIE_WEBHOOK_HMAC_KEY="..."          # HMAC key shared by image and video callbacks
 DEEPSEEK_API_KEY="your-deepseek-api-key"
 DEEPSEEK_BASE_URL="https://api.deepseek.com"   # Optional, OpenAI-compatible endpoint
+
+# Generation providers (optional, default kie)
+CHARACTER_IMAGE_PROVIDER="kie"      # kie | http
+STORYBOARD_IMAGE_PROVIDER="kie"     # kie | http
+STORY_VIDEO_PROVIDER="kie"          # kie | http
+# AI_GENERATION_PROVIDER / AI_IMAGE_PROVIDER / AI_VIDEO_PROVIDER / GENERATION_PROVIDER can also configure all capabilities
 
 # FAL composition
 FAL_KEY="your-fal-key"
@@ -1916,7 +2010,7 @@ Visit `http://localhost:3000`
 │   └── api/
 │       ├── ai/                  # AI-related API
 │       │   ├── generate-story-details/   # Script generation (DeepSeek)
-│       │   ├── kie/             # Kie.ai generation and webhooks (character/storyboard/video)
+│       │   ├── kie/             # Kie.ai generation and unified webhook (character/storyboard/video)
 │       │   ├── fal/             # FAL composition and webhook
 │       │   └── generate-scene-plot/      # Legacy scene-plot endpoint (not wired in the UI)
 │       ├── projects/            # Projects, version data, edit endpoint
@@ -1955,6 +2049,11 @@ Visit `http://localhost:3000`
 │   └── ...
 ├── hooks/                       # Shared hooks (useProject / useLibrary / useUserAssets)
 ├── lib/
+│   ├── ai-providers/            # Generation provider abstraction (native Kie / generic HTTP)
+│   │   ├── config.ts            # Provider selection and environment variables
+│   │   ├── http-provider.ts     # Generic HTTP provider (async polling and field mapping)
+│   │   ├── index.ts             # Provider registry
+│   │   └── types.ts             # Shared generation contract and I/O types
 │   ├── auth.ts                  # Auth configuration (NextAuth + Drizzle adapter)
 │   ├── auth-utils.ts            # Current user / admin checks
 │   ├── db.ts                    # Database connection (Neon)
@@ -2006,9 +2105,9 @@ Visit `http://localhost:3000`
 | Plan | Price | Period | Credits Included | Credits Discount | Max Upload | Storage |
 | ---- | ----- | ------ | ---------------- | ---------------- | ---------- | ------- |
 | Free | $0 | — | 0 | — | 10MB | 1GB |
-| Trial | $19.9 | 7 days | 200 | 67% off | 50MB | 50GB |
-| Pro | $49.9/mo | 30 days | 550 | 67% off | 100MB | 100GB |
-| Annual | $499/yr | 365 days | 6600 | 67% off | 500MB | Unlimited |
+| Trial | $19.9 | 7 days | 200 | 33% off | 50MB | 50GB |
+| Pro | $49.9/mo | 30 days | 550 | 33% off | 100MB | 100GB |
+| Annual | $499/yr | 365 days | 6600 | 33% off | 500MB | Unlimited |
 | Enterprise | Contact Sales | Custom | Unlimited | Custom | Unlimited | Unlimited |
 
 > Trial can only be purchased once, and Pro / Annual subscribers cannot buy a Trial. Annual cannot be downgraded.
@@ -2105,7 +2204,7 @@ POST /api/ai/kie/generate-character-image
 }
 ```
 
-Uses Kie.ai GPT Image 2 (`gpt-image-2-text-to-image` / `gpt-image-2-image-to-image`) at 2K resolution by default. 1 credit per character.
+Uses Kie.ai GPT Image 2 (`gpt-image-2-text-to-image` / `gpt-image-2-image-to-image`) at 2K resolution by default. 1 credit per character. Use `CHARACTER_IMAGE_PROVIDER` to switch to the generic HTTP provider.
 
 
 
@@ -2117,8 +2216,8 @@ POST /api/ai/kie/generate-storyboard-image
 {
   storyboardPrompt: string,          // Storyboard prompt
   aspectRatio: "16:9" | "9:16",      // Required
-  resolution?: "2K" | "4K",          // Default 2K
-  characterImages?: string[],        // Character images, up to 6
+  resolution?: "2K",               // Fixed at 2K
+  characterImages?: string[],        // Character images, up to 16 (GPT Image 2 image-to-image)
   referenceImage?: string,           // Scene reference image
   firstFramePrompt?: string,         // First-frame prompt (first-last frame mode)
   lastFramePrompt?: string,          // Last-frame prompt (first-last frame mode)
@@ -2132,7 +2231,7 @@ POST /api/ai/kie/generate-storyboard-image
 }
 ```
 
-1 credit per image; in first-last frame mode each storyboard produces two images (first + last frame), 2 credits in total.
+1 credit per image; in first-last frame mode each storyboard produces two images (first + last frame), 2 credits in total. Use `STORYBOARD_IMAGE_PROVIDER` to switch to the generic HTTP provider.
 
 
 
@@ -2155,7 +2254,7 @@ POST /api/ai/kie/generate-story-video
 }
 ```
 
-Routes to the matching Kie.ai model by `videoModel` (all via `jobs/createTask`). Credits are charged as `points per second × duration` when the webhook persists the result.
+Routes to the matching Kie.ai model by `videoModel` (all via `jobs/createTask`). MiniMax H3 is fixed at 768P, caps prompts at 7,000 characters, and accepts either a first frame or a last frame. Credits are charged as `points per second × duration` when the webhook persists the result. Use `STORY_VIDEO_PROVIDER` to switch to the generic HTTP provider.
 
 
 
@@ -2200,7 +2299,7 @@ POST /api/ai/fal/compose-story-video
   ],
   outputFormat?: { width?: number, height?: number, fps?: number }  // Default 1920×1080@30
 }
-// Returns { success, videoUrl, thumbnailUrl, requestId }
+// Returns { success, requestId }; the final video URL is persisted by /api/ai/fal/compose-webhook
 ```
 
 Uses the FAL FFmpeg API to splice the scene videos into the final cut (video track + audio track aligned on the timeline). Composition itself is free.
@@ -2211,11 +2310,10 @@ Uses the FAL FFmpeg API to splice the scene videos into the final cut (video tra
 
 | Callback URL | Purpose |
 | --- | --- |
-| `POST /api/ai/kie/webhook` | Character image and storyboard image results |
-| `POST /api/ai/kie/video-webhook` | Kling / Seedance / Wan / HappyWan / HappyHorse / Gemini / MiniMax video results |
+| `POST /api/ai/kie/webhook` | Character images, storyboard images, and Kling / Seedance / Wan / HappyWan / HappyHorse / Gemini / MiniMax scene videos (single entry, dispatched by `ai_generation_tasks.taskType`) |
 | `POST /api/ai/fal/compose-webhook` | Final video composition result |
 
-Callbacks are verified with an HMAC-SHA256 signature (`KIE_WEBHOOK_HMAC_KEY`, shared by image and video callbacks). The asset write and the credit deduction happen in one transaction, so duplicate callbacks never charge twice.
+Callbacks are verified with an HMAC-SHA256 signature (`KIE_WEBHOOK_HMAC_KEY`, shared by image and video callbacks). For the Kie.ai flow, the asset write and the credit deduction happen in one transaction, so duplicate callbacks never charge twice.
 
 
 
@@ -2289,7 +2387,7 @@ Returns a unified list of characters, storyboards, scene videos, and manually up
 4. Deployment complete
 
 > Three things to verify after deployment:
-> - The callback URLs must be reachable from the public internet — `KIE_WEBHOOK_URL` / `KIE_VIDEO_WEBHOOK_URL` / `FAL_COMPOSE_WEBHOOK_URL` must point to the production domain, otherwise results are never written back
+> - The callback URLs must be reachable from the public internet — `KIE_WEBHOOK_URL` (unified entry for images and videos) and `FAL_COMPOSE_WEBHOOK_URL` must point to the production domain, otherwise results are never written back. `KIE_UNIFIED_WEBHOOK_URL` can be used to override the former.
 > - Asset migration runs on Trigger.dev; `.github/workflows/trigger-deploy.yml` deploys it on pushes to `main` and needs `TRIGGER_API_KEY` / `TRIGGER_API_URL`
 > - Once `R2_*` is configured, generated assets are migrated to your own storage by `trigger/migrate-assets.ts` and rewritten to permanent URLs
 
@@ -2324,11 +2422,29 @@ GITHUB_SECRET
 
 # AI Services
 KIE_API_KEY
-KIE_WEBHOOK_URL
-KIE_VIDEO_WEBHOOK_URL
+KIE_WEBHOOK_URL               # Unified callback for images and videos
+KIE_UNIFIED_WEBHOOK_URL       # Optional; takes precedence over KIE_WEBHOOK_URL
 KIE_WEBHOOK_HMAC_KEY
 DEEPSEEK_API_KEY
 DEEPSEEK_BASE_URL
+
+# Generation providers (optional, default kie)
+CHARACTER_IMAGE_PROVIDER      # kie | http
+STORYBOARD_IMAGE_PROVIDER     # kie | http
+STORY_VIDEO_PROVIDER          # kie | http
+AI_GENERATION_PROVIDER        # Global setting; aliases: AI_IMAGE_PROVIDER / AI_VIDEO_PROVIDER / GENERATION_PROVIDER
+HTTP_PROVIDER_BASE_URL        # Required when using http
+HTTP_PROVIDER_API_KEY         # Or HTTP_PROVIDER_AUTH_VALUE
+HTTP_PROVIDER_AUTH_HEADER     # Optional, default Authorization
+HTTP_PROVIDER_AUTH_SCHEME     # Optional, default Bearer
+HTTP_PROVIDER_CHARACTER_PATH  # Optional, default /generate/character
+HTTP_PROVIDER_STORYBOARD_PATH # Optional, default /generate/storyboard
+HTTP_PROVIDER_VIDEO_PATH      # Optional, default /generate/video
+HTTP_PROVIDER_QUERY_PATH      # Optional, default /status
+HTTP_PROVIDER_TIMEOUT_MS      # Optional, default 480000
+HTTP_PROVIDER_POLL_INTERVAL_MS # Optional, default 3000
+HTTP_PROVIDER_FORWARD_WEBHOOK # Optional, default false
+# Response field mapping: HTTP_PROVIDER_ERROR_PATH / TASK_ID_PATH / IMAGES_PATH / IMAGE_URL_PATH / IMAGE_URLS_PATH / VIDEO_URL_PATH / REQUEST_IDS_PATH
 
 # FAL composition
 FAL_KEY
