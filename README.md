@@ -66,7 +66,7 @@ Magiviz 是一款 AI 驱动的智能视频创作平台，让每个人都能轻�
 - **自定义角色生成**：AI 根据文字描述生成风格一致的角色设计，支持自定义上传和重新生成
 - **分镜图生成**：自动生成高保真分镜图，包含构图、光影、氛围等细节
 - **多格式输出**：支持 16:9（横屏）与 9:16（竖屏）两种画面比例
-- **多模型支持**：集成 Seedance、Kling、Wan、HappyWan、HappyHorse、Gemini Omni、MiniMax 等多个 AI 视频生成模型
+- **多模型支持**：集成 Seedance、Kling（含 Kling 4.5 Preview）、Wan、HappyWan、HappyHorse、Gemini Omni、MiniMax 等多个 AI 视频生成模型
 
 
 
@@ -133,7 +133,7 @@ components/workflow/
 
 - 输入：用户提示词、时长、比例、视频风格、视频模型、参考图
 - 调 `generate-story-details` 生成结构化 JSON：标题、场景列表、角色列表（含主角描写与分镜/视频提示词）
-- 内置分段时长规则：根据 `videoModel` 决定每段时长（Seedance 2.5 支持 4-30s；Seedance 2.0 系列 4-15s；Kling 4.0 3-30s、Flash 3-20s；Wan 3.0 2-30s；HappyWan 2-45s；HappyHorse 3-15s；Gemini Omni 1.2 Flash 3-15s（首尾帧 3-10s）；MiniMax H3 4-15s 等）
+- 内置分段时长规则：根据 `videoModel` 决定每段时长（Seedance 2.5 支持 4-30s；Seedance 2.0 系列 4-15s；Kling 4.0 3-30s、Flash 3-20s、Kling 4.5 Preview 3-45s；Wan 3.0 2-30s；HappyWan 2-45s；HappyHorse 3-15s；Gemini Omni 1.2 Flash 3-15s（首尾帧 3-10s）；MiniMax H3 4-15s 等）
 - 解析时使用 `workflow-script-parser.ts` 的 `tryParsePossiblyMalformedJson` 兼容 LLM 输出的非严格 JSON
 
 **步骤 2：主角生成（并行）**
@@ -154,7 +154,7 @@ components/workflow/
 
 - 调用 `generateSceneVideoForScene`，基于分镜图生成每个场景的视频
 - 传递参数：`aspectRatio`、`duration`、`videoStyle`、`videoModel`
-- 多模态参考：上传的视频/音频会作为 `videoUrls` / `audioUrls` 传入，仅 Seedance 系列、Kling 4.0 / 4.0 Flash 与 Gemini Omni 1.2 Flash 兼容（`MEDIA_COMPATIBLE_MODELS`），其中 Kling 4.0 Flash 与 Gemini Omni 不接受独立音频
+- 多模态参考：上传的视频/音频会作为 `videoUrls` / `audioUrls` 传入，仅 Seedance 系列、Kling 4.0 / 4.0 Flash 与 Gemini Omni 1.2 Flash 兼容（`MEDIA_COMPATIBLE_MODELS`），其中 Kling 4.0 Flash 与 Gemini Omni 不接受独立音频；Kling 4.5 Preview（`kling45Preview`）仅支持首/尾帧图片，不支持视频/音频参考
 - 首尾帧模式下，尾帧图作为 `additionalImageUrls` 传入
 - 实时更新：每完成一段视频立即显示
 
@@ -214,7 +214,7 @@ UI 面板提供完整的生成参数控制：
 
 | 参数   | 选项                                                                                                                                                          |
 | ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 视频模型 | auto / seedance25 / seedance25Flash / seedance2Fast / seedance2Mini / seedance2 / kling3 / kling4Flash / happyWan / happyWanPrime / wan30 / wan30Prime / geminiOmni / happyHorse / minimaxH3 |
+| 视频模型 | auto / seedance25 / seedance25Flash / seedance2Fast / seedance2Mini / seedance2 / kling3 / kling4Flash / kling45Preview / happyWan / happyWanPrime / wan30 / wan30Prime / geminiOmni / happyHorse / minimaxH3 |
 | 生成模式 | auto（普通）/ first-last-frame（首尾帧）                                                                                                                             |
 | 画面比例 | 16:9 / 9:16                                                                                                                                                 |
 | 时长   | auto / 15s / 30s / 60s                                                                                                                                      |
@@ -223,7 +223,7 @@ UI 面板提供完整的生成参数控制：
 
 **首尾帧模式限制**：`generationMode === 'first-last-frame'` 需要模型支持首尾帧，HappyHorse（`happyHorse`）会被禁用该模式（`FIRST_LAST_FRAME_UNSUPPORTED_MODELS`），其余模型均可使用。
 
-**媒体兼容性自动锁定**：当用户上传了视频/音频时，只允许 Seedance 系列（`seedance2` / `seedance2Fast` / `seedance2Mini` / `seedance25` / `seedance25Flash`）、Kling 4.0（`kling3`）、Kling 4.0 Flash（`kling4Flash`）、HappyWan / HappyWan Prime（`happyWan` / `happyWanPrime`）与 Gemini Omni 1.2 Flash（`geminiOmni`），其余模型被禁用；其中 Kling 4.0 Flash 与 Gemini Omni 不接受独立音频。
+**媒体兼容性自动锁定**：当用户上传了视频/音频时，只允许 Seedance 系列（`seedance2` / `seedance2Fast` / `seedance2Mini` / `seedance25` / `seedance25Flash`）、Kling 4.0（`kling3`）、Kling 4.0 Flash（`kling4Flash`）、HappyWan / HappyWan Prime（`happyWan` / `happyWanPrime`）与 Gemini Omni 1.2 Flash（`geminiOmni`），其余模型被禁用；其中 Kling 4.0 Flash 与 Gemini Omni 不接受独立音频。Kling 4.5 Preview（`kling45Preview`）仅支持首/尾帧图片、不支持视频/音频参考，同样不在兼容名单内，上传媒体时会提示并自动切换到兼容模型。
 
 #### 媒体校验（`lib/media-validation.ts`）
 
@@ -334,7 +334,7 @@ Magiviz 提供完整的项目生命周期管理体系，覆盖从创作、保存
 | `aspectRatio`               | 画面比例（16:9 / 9:16）                                  |
 | `duration`                  | 视频总时长（auto / 15s / 30s / 60s）                      |
 | `videoStyle`                | 视频风格（auto / anime / hollywood / ads）               |
-| `videoModel`                | 视频模型（auto / seedance25 / kling3 / happyWan 等 14 种） |
+| `videoModel`                | 视频模型（auto / seedance25 / kling3 / kling45Preview / happyWan 等 15 种） |
 | `generationMode`            | 生成模式（auto / first-last-frame）                      |
 | `currentStep`               | 当前所处步骤                                             |
 | `status`                    | 项目状态（数据库存 `draft` / `completed`，界面把未完成项显示为「进行中」）        |
@@ -547,7 +547,7 @@ Magiviz 实现了一套**双层版本控制**：
 ### AI 服务
 
 - **可插拔生成服务商** - 主角图 / 分镜图 / 剧情视频可分别配置服务商，默认 Kie.ai；也可通过环境变量切换到通用 HTTP 服务商（见下方“生成服务商配置”）
-- **Kie.ai** - 集成 Seedance 2.0/2.5、Kling 4.0、Wan 3.0、HappyWan、MiniMax H3、Gemini Omni 1.2 Flash、HappyHorse 等视频模型
+- **Kie.ai** - 集成 Seedance 2.0/2.5、Kling 4.0 / 4.5 Preview、Wan 3.0、HappyWan、MiniMax H3、Gemini Omni 1.2 Flash、HappyHorse 等视频模型
 - **FAL AI** - 剧情视频拼接为完整成片
 - **DeepSeek** - AI 剧情生成（`deepseek-flash`，OpenAI 兼容端点，关闭思考模式保证结构化 JSON 稳定）
 
@@ -883,6 +883,7 @@ npm run dev
 | ----------------- | ---- | --- | ---- | ---- |
 | Seedance 2.5      | 9   | 45  | 90   | 135  |
 | Seedance 2.5 Flash | 6   | 30  | 60   | 90   |
+| Kling 4.5 Preview  | 5   | 25  | 50   | 75   |
 | Kling 4.0          | 4   | 20  | 40   | 60   |
 | Wan 3.0 Prime     | 4   | 20  | 40   | 60   |
 | HappyWan Prime    | 4   | 20  | 40   | 60   |
@@ -996,7 +997,7 @@ POST /api/ai/kie/generate-story-video
 }
 ```
 
-按 `videoModel` 路由到对应 Kie.ai 模型（统一走 `jobs/createTask`）；MiniMax H3 固定 768P、提示词上限 7000 字符、支持仅首帧或仅尾帧。积分按「每秒单价 × 时长」在回调落库时扣除；可通过 `STORY_VIDEO_PROVIDER` 切换到通用 HTTP 服务商。
+按 `videoModel` 路由到对应 Kie.ai 模型（统一走 `jobs/createTask`）；MiniMax H3 固定 768P、提示词上限 7000 字符、支持仅首帧或仅尾帧。Kling 4.5 Preview（`kling45Preview`，Kie 模型 `kling-4.5-preview/image-to-video`）为图生视频：首帧图片必填，尾帧图片可选（经 `additionalImageUrls` 首项传入），仅支持 480p/1080p 且当前请求固定 1080p，画面比例由首帧自适应；不支持参考视频/音频，音频随视频生成且无法关闭；时长 3-45s，可不传，由模型从提示词推断。积分按「每秒单价 × 时长」在回调落库时扣除；可通过 `STORY_VIDEO_PROVIDER` 切换到通用 HTTP 服务商。
 
 
 
@@ -1320,7 +1321,7 @@ Creative Input → AI Script Generation → Character Design → Storyboard → 
 - **Custom Character Generation**: AI generates consistent character designs from text descriptions, with support for custom uploads and regeneration
 - **Storyboard Generation**: Automatically generates high-fidelity storyboards with composition, lighting, atmosphere, and other details
 - **Multi-format Output**: Supports 16:9 (landscape) and 9:16 (portrait)
-- **Multi-model Support**: Integrates Seedance, Kling, Wan, HappyWan, HappyHorse, Gemini Omni, MiniMax, and other AI video generation models
+- **Multi-model Support**: Integrates Seedance, Kling (including Kling 4.5 Preview), Wan, HappyWan, HappyHorse, Gemini Omni, MiniMax, and other AI video generation models
 
 
 
@@ -1387,7 +1388,7 @@ Key design: state and actions are distributed through `WorkflowProvider` (`useWo
 
 - Input: User prompt, duration, aspect ratio, video style, video model, reference images
 - Calls `generate-story-details` to generate structured JSON: title, scene list, character list (including main character descriptions and storyboard/video prompts)
-- Built-in segment duration rules: determines per-segment duration based on `videoModel` (Seedance 2.5 supports 4-30s; Seedance 2.0 series 4-15s; Kling 4.0 3-30s, Flash 3-20s; Wan 3.0 2-30s; HappyWan 2-45s; HappyHorse 3-15s; Gemini Omni 1.2 Flash 3-15s (first-last-frame 3-10s); MiniMax H3 4-15s, etc.)
+- Built-in segment duration rules: determines per-segment duration based on `videoModel` (Seedance 2.5 supports 4-30s; Seedance 2.0 series 4-15s; Kling 4.0 3-30s, Flash 3-20s, Kling 4.5 Preview 3-45s; Wan 3.0 2-30s; HappyWan 2-45s; HappyHorse 3-15s; Gemini Omni 1.2 Flash 3-15s (first-last-frame 3-10s); MiniMax H3 4-15s, etc.)
 - Uses `tryParsePossiblyMalformedJson` from `workflow-script-parser.ts` to handle non-strict JSON output from LLMs
 
 **Step 2: Character Generation (Parallel)**
@@ -1408,7 +1409,7 @@ Key design: state and actions are distributed through `WorkflowProvider` (`useWo
 
 - Calls `generateSceneVideoForScene` to generate videos for each scene based on storyboards
 - Parameters: `aspectRatio`, `duration`, `videoStyle`, `videoModel`
-- Multimodal reference: uploaded videos/audio passed as `videoUrls` / `audioUrls`, only compatible with the Seedance family, Kling 4.0 / 4.0 Flash, HappyWan / HappyWan Prime and Gemini Omni 1.2 Flash (`MEDIA_COMPATIBLE_MODELS`); Kling 4.0 Flash and Gemini Omni do not accept standalone audio
+- Multimodal reference: uploaded videos/audio passed as `videoUrls` / `audioUrls`, only compatible with the Seedance family, Kling 4.0 / 4.0 Flash, HappyWan / HappyWan Prime and Gemini Omni 1.2 Flash (`MEDIA_COMPATIBLE_MODELS`); Kling 4.0 Flash and Gemini Omni do not accept standalone audio. Kling 4.5 Preview (`kling45Preview`) supports only first/last-frame images and does not accept video/audio references
 - In first-last frame mode, last frame image passed as `additionalImageUrls`
 - Real-time updates: each completed video immediately displays
 
@@ -1468,7 +1469,7 @@ The UI panel provides complete generation parameter controls:
 
 | Parameter | Options                                                                                                                                                          |
 | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Video Model | auto / seedance25 / seedance25Flash / seedance2Fast / seedance2Mini / seedance2 / kling3 / kling4Flash / happyWan / happyWanPrime / wan30 / wan30Prime / geminiOmni / happyHorse / minimaxH3 |
+| Video Model | auto / seedance25 / seedance25Flash / seedance2Fast / seedance2Mini / seedance2 / kling3 / kling4Flash / kling45Preview / happyWan / happyWanPrime / wan30 / wan30Prime / geminiOmni / happyHorse / minimaxH3 |
 | Generation Mode | auto (normal) / first-last-frame                                                                                                                                |
 | Aspect Ratio | 16:9 / 9:16                                                                                                                                                     |
 | Duration | auto / 15s / 30s / 60s                                                                                                                                          |
@@ -1477,7 +1478,7 @@ The UI panel provides complete generation parameter controls:
 
 **First-Last Frame Restriction**: `generationMode === 'first-last-frame'` requires a model that supports it; HappyHorse (`happyHorse`) has the mode disabled (`FIRST_LAST_FRAME_UNSUPPORTED_MODELS`), every other model can use it.
 
-**Media Compatibility Auto-Lock**: When the user uploads video/audio, only the Seedance family (`seedance2` / `seedance2Fast` / `seedance2Mini` / `seedance25` / `seedance25Flash`), Kling 4.0 (`kling3`), Kling 4.0 Flash (`kling4Flash`) and Gemini Omni 1.2 Flash (`geminiOmni`) remain selectable; all other models are disabled. Kling 4.0 Flash and Gemini Omni do not accept standalone audio.
+**Media Compatibility Auto-Lock**: When the user uploads video/audio, only the Seedance family (`seedance2` / `seedance2Fast` / `seedance2Mini` / `seedance25` / `seedance25Flash`), Kling 4.0 (`kling3`), Kling 4.0 Flash (`kling4Flash`), HappyWan / HappyWan Prime (`happyWan` / `happyWanPrime`) and Gemini Omni 1.2 Flash (`geminiOmni`) remain selectable; all other models are disabled. Kling 4.0 Flash and Gemini Omni do not accept standalone audio. Kling 4.5 Preview (`kling45Preview`) supports only first/last-frame images and is not on the media-compatible list, so uploading media prompts the user and automatically switches to a compatible model.
 
 #### Media Validation (`lib/media-validation.ts`)
 
@@ -1586,7 +1587,7 @@ Each project automatically saves complete generation parameters for tracing and 
 | `aspectRatio` | Aspect ratio (16:9 / 9:16) |
 | `duration` | Total video duration (auto / 15s / 30s / 60s) |
 | `videoStyle` | Video style (auto / anime / hollywood / ads) |
-| `videoModel` | Video model (auto / seedance25 / kling3 / happyWan, 14 models total) |
+| `videoModel` | Video model (auto / seedance25 / kling3 / kling45Preview / happyWan, 15 models total) |
 | `generationMode` | Generation mode (auto / first-last-frame) |
 | `currentStep` | Current step |
 | `status` | Project status (stored as `draft` / `completed`; anything not completed is shown as "In Progress") |
@@ -1797,7 +1798,7 @@ Each asset in the detail page supports one-click download:
 ### AI Services
 
 - **Pluggable generation providers** - Character images, storyboard images, and scene videos can be configured independently; Kie.ai is the default, and a generic HTTP provider is also available (see "Generation Providers" below)
-- **Kie.ai** - Video generation across Seedance 2.0/2.5, Kling 4.0, Wan 3.0, HappyWan, MiniMax H3, Gemini Omni 1.2 Flash, HappyHorse and more
+- **Kie.ai** - Video generation across Seedance 2.0/2.5, Kling 4.0 / 4.5 Preview, Wan 3.0, HappyWan, MiniMax H3, Gemini Omni 1.2 Flash, HappyHorse and more
 - **FAL AI** - Splices scene videos into the final cut
 - **DeepSeek** - AI script generation (`deepseek-flash`, OpenAI-compatible endpoint, thinking disabled for stable structured JSON)
 
@@ -2133,6 +2134,7 @@ Video generation is billed as `points per second × video duration`:
 | ----- | ---- | --- | ---- | ---- |
 | Seedance 2.5 | 9 | 45 | 90 | 135 |
 | Seedance 2.5 Flash | 6 | 30 | 60 | 90 |
+| Kling 4.5 Preview | 5 | 25 | 50 | 75 |
 | Kling 4.0 | 4 | 20 | 40 | 60 |
 | Wan 3.0 Prime | 4 | 20 | 40 | 60 |
 | HappyWan Prime | 4 | 20 | 40 | 60 |
@@ -2246,7 +2248,7 @@ POST /api/ai/kie/generate-story-video
 }
 ```
 
-Routes to the matching Kie.ai model by `videoModel` (all via `jobs/createTask`). MiniMax H3 is fixed at 768P, caps prompts at 7,000 characters, and accepts either a first frame or a last frame. Credits are charged as `points per second × duration` when the webhook persists the result. Use `STORY_VIDEO_PROVIDER` to switch to the generic HTTP provider.
+Routes to the matching Kie.ai model by `videoModel` (all via `jobs/createTask`). MiniMax H3 is fixed at 768P, caps prompts at 7,000 characters, and accepts either a first frame or a last frame. Kling 4.5 Preview (`kling45Preview`, Kie model `kling-4.5-preview/image-to-video`) is image-to-video: a first-frame image is required, a last-frame image is optional (passed as the first item of `additionalImageUrls`), only 480p/1080p are supported with requests currently fixed at 1080p, and the aspect ratio follows the first frame. It does not accept video/audio references, and audio is generated with the video and cannot be disabled. Duration is 3-45s and may be omitted, in which case the model infers it from the prompt. Credits are charged as `points per second × duration` when the webhook persists the result. Use `STORY_VIDEO_PROVIDER` to switch to the generic HTTP provider.
 
 
 

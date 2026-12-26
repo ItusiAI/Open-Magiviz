@@ -17,7 +17,7 @@ import { getProvider, type VideoGenerationInput } from '@/lib/ai-providers'
  *   prompt: string,                      // 必需：视频生成提示词
  *   aspectRatio?: "16:9" | "9:16",       // 可选：画面比例，默认 16:9
  *   duration?: "4s" | "6s" | "8s",       // 可选：视频时长，默认 8s
- *   videoModel?: string,                 // 可选：视频模型（auto, seedance25, seedance25Flash, seedance2Fast, seedance2Mini, seedance2, kling3, kling4Flash, happyHorse, wan30, wan30Prime, geminiOmni, minimaxH3）
+ *   videoModel?: string,                 // 可选：视频模型（auto, seedance25, seedance25Flash, seedance2Fast, seedance2Mini, seedance2, kling3, kling4Flash, kling45Preview, happyHorse, wan30, wan30Prime, geminiOmni, minimaxH3）
  *                                              auto: 根据 videoStyle 路由（默认）
  *                                              seedance25: Seedance 2.5（9积分/s，720p，4-30s）
  *                                              seedance25Flash: Seedance 2.5 Flash（6积分/s，720p，4-30s）
@@ -26,6 +26,7 @@ import { getProvider, type VideoGenerationInput } from '@/lib/ai-providers'
  *                                              seedance2: Seedance 2.0
  *                                              kling3: Kling 4.0（4积分/s，3-30s，支持图片/视频/音频参考）
  *                                              kling4Flash: Kling 4.0 Flash（3积分/s，3-20s，支持图片/视频参考，不支持独立音频）
+ *                                              kling45Preview: Kling 4.5 Preview（5积分/s，3-45s，480p/1080p，首帧必填，生成音频不可关闭）
  *                                              happyHorse: HappyHorse（2积分/s，默认 720p，调用 HappyHorse 1.1 接口）
  *                                              wan30: Wan 3.0（3积分/s，2-30s，默认 720p，支持首尾帧，audio on）
  *                                              wan30Prime: Wan 3.0 Prime（4积分/s，2-30s，默认 720p，支持首尾帧，audio on）
@@ -53,6 +54,7 @@ import { getProvider, type VideoGenerationInput } from '@/lib/ai-providers'
  * - videoModel === 'seedance2' -> Seedance 2.0（3积分/s）
  * - videoModel === 'kling3' -> Kling 4.0（4积分/s，3-30s，支持图片/视频/音频参考）
  * - videoModel === 'kling4Flash' -> Kling 4.0 Flash（3积分/s，3-20s，支持图片/视频参考，不支持独立音频）
+ * - videoModel === 'kling45Preview' -> Kling 4.5 Preview（5积分/s，3-45s，480p/1080p，model=kling-4.5-preview/image-to-video，首帧必填，音频随视频生成）
  * - videoModel === 'happyHorse' -> HappyHorse（2积分/s，默认 720p，调用 HappyHorse 1.1 接口）
  * - videoModel === 'wan30' -> Wan 3.0（3积分/s，2-30s，默认 720p，audio on，model=wan/3-0-video）
  * - videoModel === 'wan30Prime' -> Wan 3.0 Prime（4积分/s，2-30s，默认 720p，audio on，model=wan/3-0-video-prime）
@@ -67,6 +69,7 @@ import { getProvider, type VideoGenerationInput } from '@/lib/ai-providers'
 const KIE_API_KEY = process.env.KIE_API_KEY!
 
 // Kie.ai Kling 4.0 API 配置（reference-to-video，model=kling-4.0/reference-to-video）
+// Kling 4.5 Preview 使用同一 createTask / get 端点，仅 model 参数不同
 const KIE_KLING_API_URL = "https://api.kie.ai/api/v1/jobs/createTask"
 const KIE_KLING_DETAIL_URL = "https://api.kie.ai/api/v1/jobs/get"
 
@@ -107,6 +110,7 @@ const KLING_WEBHOOK_URL = process.env.KIE_UNIFIED_WEBHOOK_URL || process.env.KIE
  *   - videoModel='seedance2' -> Seedance 2.0  (3积分/s，audio on，720p，model=bytedance/seedance-2）
  *   - videoModel='kling3'     -> Kling 4.0（4积分/s，3-30s，720p，model=kling-4.0/reference-to-video，支持图片/视频/音频参考）
  *   - videoModel='kling4Flash' -> Kling 4.0 Flash（3积分/s，3-20s，720p，model=kling-4.0/flash-reference-to-video，支持图片/视频参考，不支持独立音频）
+ *   - videoModel='kling45Preview' -> Kling 4.5 Preview（5积分/s，3-45s，480p/1080p，model=kling-4.5-preview/image-to-video，仅首尾帧，音频随视频生成）
  *   - videoModel='wan30'      -> Wan 3.0（3积分/s，2-30s，默认 720p，audio on，model=wan/3-0-video）
  *   - videoModel='wan30Prime' -> Wan 3.0 Prime（4积分/s，2-30s，默认 720p，audio on，model=wan/3-0-video-prime）
  *   - videoModel='minimaxH3'  -> MiniMax H3（2.5积分/s，4-15s，支持首尾帧，768P）
@@ -135,7 +139,7 @@ async function generateWithKieVideo(
   referenceAudioUrls?: string[],
 ): Promise<{ success: boolean; videoUrl?: string; requestId?: string; error?: string }> {
   // videoModel === 'auto' 或未传 → 根据 videoStyle 回退路由
-  const effectiveModel = ['seedance25', 'seedance25Flash', 'seedance2Fast', 'seedance2Mini', 'seedance2', 'kling3', 'kling4Flash', 'happyHorse', 'happyWan', 'happyWanPrime', 'wan30', 'wan30Prime', 'geminiOmni', 'minimaxH3'].includes(videoModel || '') ? videoModel : null
+  const effectiveModel = ['seedance25', 'seedance25Flash', 'seedance2Fast', 'seedance2Mini', 'seedance2', 'kling3', 'kling4Flash', 'kling45Preview', 'happyHorse', 'happyWan', 'happyWanPrime', 'wan30', 'wan30Prime', 'geminiOmni', 'minimaxH3'].includes(videoModel || '') ? videoModel : null
   const styleFallbackModel = !effectiveModel
     ? (videoStyle === 'anime' ? 'seedance2Fast' : (videoStyle === 'ads' ? 'seedance2' : (videoStyle && videoStyle !== 'auto' ? 'seedance2Fast' : null)))
     : null
@@ -156,6 +160,8 @@ async function generateWithKieVideo(
     taskType = 'kling_4_0_video'
   } else if (routeTo === 'kling4Flash') {
     taskType = 'kling_4_0_flash_video'
+  } else if (routeTo === 'kling45Preview') {
+    taskType = 'kling_4_5_preview_video'
   } else if (routeTo === 'happyWan') {
     taskType = 'happywan_video'
   } else if (routeTo === 'happyWanPrime') {
@@ -179,8 +185,9 @@ async function generateWithKieVideo(
     return seedanceResult
   }
 
-  if (routeTo === 'kling3' || routeTo === 'kling4Flash') {
+  if (routeTo === 'kling3' || routeTo === 'kling4Flash' || routeTo === 'kling45Preview') {
     // Kling 4.0 reference-to-video：图片 + 参考视频 + 参考音频（Flash：图片 + 参考视频，不支持独立音频）
+    // Kling 4.5 Preview：image-to-video，首帧必填，支持首尾帧，音频随视频生成
     const klingResult = await generateWithKling(imageUrl, prompt, aspectRatio, duration, routeTo, videoStyle, webhookUrl, userId, projectId, sceneIndex, sceneId, versionId, versionGroupId, additionalImageUrls, referenceVideoUrls, referenceAudioUrls)
     return klingResult
   }
@@ -252,11 +259,11 @@ async function generateSingleVideo(
     )
   }
 
-  const effectiveModel = ['seedance25', 'seedance25Flash', 'seedance2Fast', 'seedance2Mini', 'seedance2', 'kling3', 'kling4Flash', 'happyHorse', 'happyWan', 'happyWanPrime', 'wan30', 'wan30Prime', 'geminiOmni', 'minimaxH3'].includes(videoModel || '') ? videoModel : null
+  const effectiveModel = ['seedance25', 'seedance25Flash', 'seedance2Fast', 'seedance2Mini', 'seedance2', 'kling3', 'kling4Flash', 'kling45Preview', 'happyHorse', 'happyWan', 'happyWanPrime', 'wan30', 'wan30Prime', 'geminiOmni', 'minimaxH3'].includes(videoModel || '') ? videoModel : null
   const routeTo = effectiveModel
     || (videoStyle === 'anime' ? 'seedance2Fast' : videoStyle === 'ads' ? 'seedance2' : videoStyle && videoStyle !== 'auto' ? 'seedance2Fast' : null)
     || 'seedance2Fast'
-  const pointsPerSecond = routeTo === 'happyWanPrime' ? 4 : routeTo === 'happyWan' ? 3 : routeTo === 'seedance25Flash' ? 6 : routeTo === 'seedance25' ? 9 : routeTo === 'kling3' ? 4 : routeTo === 'kling4Flash' ? 3 : routeTo === 'seedance2Mini' ? 1.5 : routeTo === 'seedance2' ? 3 : routeTo === 'wan30' ? 3 : routeTo === 'wan30Prime' ? 4 : routeTo === 'happyHorse' ? 2 : routeTo === 'geminiOmni' ? 2 : routeTo === 'minimaxH3' ? 2.5 : 2
+  const pointsPerSecond = routeTo === 'happyWanPrime' ? 4 : routeTo === 'happyWan' ? 3 : routeTo === 'seedance25Flash' ? 6 : routeTo === 'seedance25' ? 9 : routeTo === 'kling3' ? 4 : routeTo === 'kling4Flash' ? 3 : routeTo === 'kling45Preview' ? 5 : routeTo === 'seedance2Mini' ? 1.5 : routeTo === 'seedance2' ? 3 : routeTo === 'wan30' ? 3 : routeTo === 'wan30Prime' ? 4 : routeTo === 'happyHorse' ? 2 : routeTo === 'geminiOmni' ? 2 : routeTo === 'minimaxH3' ? 2.5 : 2
   const pointsAmount = Math.round(getDurationSeconds(duration) * pointsPerSecond)
 
   const input: VideoGenerationInput = {
@@ -1745,8 +1752,10 @@ async function pollMinimaxH3VideoStatus(
 
 /**
  * 使用 Kie.ai Kling 4.0 / 4.0 Flash 生成视频（reference-to-video）
+ * 使用 Kie.ai Kling 4.5 Preview 生成视频（image-to-video，model=kling-4.5-preview/image-to-video，5积分/s，3-45s，480p/1080p）
  * videoModel='kling3' 时使用标准版（key 保持兼容，底层已升级到 4.0）
  * videoModel='kling4Flash' 时使用 Flash 版（model=kling-4.0/flash-reference-to-video，3积分/s，3-20s）
+ * videoModel='kling45Preview' 时使用 Preview 版（首帧必填，支持尾帧，音频随视频生成不可关闭，不支持参考视频/音频）
  * imageUrl + additionalImageUrls 作为 image_urls 参考图；
  * referenceVideoUrls -> video_urls（<=5），标准版 referenceAudioUrls -> voices（<=3，Flash 不支持独立音频）
  * prompt 中未引用素材时自动追加 @image_1 / @video_1 / @Voice_1，避免“引用未声明素材”报错（Flash 无 voices）
@@ -1769,25 +1778,33 @@ async function generateWithKling(
   referenceVideoUrls?: string[],
   referenceAudioUrls?: string[]
 ): Promise<{ success: boolean; videoUrl?: string; requestId?: string; error?: string }> {
+  const isPreview = videoModel === 'kling45Preview'
   const isFlash = videoModel === 'kling4Flash'
-  const maxDuration = isFlash ? 20 : 30
-  const modelLabel = isFlash ? 'Kling 4.0 Flash' : 'Kling 4.0'
-  const kieModel = isFlash ? 'kling-4.0/flash-reference-to-video' : 'kling-4.0/reference-to-video'
-  const pointsPerSecond = isFlash ? 3 : 4
-  const taskTypeValue = isFlash ? 'kling_4_0_flash_video' : 'kling_4_0_video'
+  const maxDuration = isPreview ? 45 : isFlash ? 20 : 30
+  const modelLabel = isPreview ? 'Kling 4.5 Preview' : isFlash ? 'Kling 4.0 Flash' : 'Kling 4.0'
+  const kieModel = isPreview ? 'kling-4.5-preview/image-to-video' : isFlash ? 'kling-4.0/flash-reference-to-video' : 'kling-4.0/reference-to-video'
+  const pointsPerSecond = isPreview ? 5 : isFlash ? 3 : 4
+  const taskTypeValue = isPreview ? 'kling_4_5_preview_video' : isFlash ? 'kling_4_0_flash_video' : 'kling_4_0_video'
   const cleanImageUrl = (imageUrl || "").trim()
   const cleanAdditional = (additionalImageUrls || []).filter((u) => typeof u === "string" && u.trim().length > 0)
   const cleanRefVideos = (referenceVideoUrls || []).filter((u) => typeof u === "string" && u.trim().length > 0)
   const cleanRefAudios = (referenceAudioUrls || []).filter((u) => typeof u === "string" && u.trim().length > 0)
-  if (isFlash && cleanRefAudios.length > 0) {
+  if (!isPreview && isFlash && cleanRefAudios.length > 0) {
     return { success: false, error: "Kling 4.0 Flash 不支持独立音频参考（仅标准版支持 voices）" }
   }
+  if (isPreview && (cleanRefVideos.length > 0 || cleanRefAudios.length > 0)) {
+    return { success: false, error: "Kling 4.5 Preview 不支持参考视频/音频（音频随视频生成，无法关闭）" }
+  }
   const hasAnyMaterial = cleanImageUrl.length > 0 || cleanAdditional.length > 0 || cleanRefVideos.length > 0 || cleanRefAudios.length > 0
-  if (!cleanImageUrl && cleanRefVideos.length === 0 && cleanAdditional.length === 0) {
+  // Kling 4.5 Preview 要求首帧图必填；尾帧单独提供不支持
+  if (isPreview && !cleanImageUrl) {
+    return { success: false, error: "Kling 4.5 Preview 需要提供首帧图片" }
+  }
+  if (!isPreview && !cleanImageUrl && cleanRefVideos.length === 0 && cleanAdditional.length === 0) {
     return { success: false, error: "Image URL is required" }
   }
 
-  if (!prompt || !prompt.trim()) {
+  if (!isPreview && (!prompt || !prompt.trim())) {
     return { success: false, error: "Prompt is required" }
   }
 
@@ -1796,12 +1813,18 @@ async function generateWithKling(
   const aspectRatioParam = validAspectRatios.includes(aspectRatio || '')
     ? aspectRatio!
     : (hasAnyMaterial ? 'auto' : '16:9')
+  // Kling 4.5 Preview 仅支持 480p / 1080p（默认 1080p），aspect_ratio 由首帧自适应
+  const previewResolution: '480p' | '1080p' = '1080p'
 
-  // 验证时长 (标准版 3-30，Flash 3-20)
+  // 验证时长（标准版 3-30，Flash 3-20，Preview 3-45）
   const durationSeconds = parseInt(String(duration || '5').replace(/s$/i, ''), 10)
   const durationParam = (!isNaN(durationSeconds) && durationSeconds >= 3 && durationSeconds <= maxDuration)
     ? durationSeconds
     : 5
+  // Kling 4.5 Preview：duration 可选，未指定时模型从 prompt 中的时长描述推断（无描述则 30s），按实际长度计费
+  const effectiveDuration = isPreview
+    ? (duration != null && !isNaN(durationSeconds) && durationSeconds >= 3 && durationSeconds <= 45 ? durationSeconds : undefined)
+    : durationParam
 
   // 视频风格映射到增强提示词
   const videoStyleMap: Record<string, string> = {
@@ -1810,34 +1833,9 @@ async function generateWithKling(
     ads: "advertisement style, educational video style"
   }
 
-  // 根据视频风格增强 prompt
   let enhancedPrompt = prompt
   if (videoStyle && videoStyle !== 'auto' && videoStyleMap[videoStyle]) {
     enhancedPrompt = `${prompt}, ${videoStyleMap[videoStyle]}`
-  }
-
-  // 参考素材：分镜首帧 + 尾帧图都作为 image_urls（Kling 4.0 / Flash 最多 10 张）
-  const imageUrls = [cleanImageUrl, ...cleanAdditional].filter((u) => u.length > 0).slice(0, 10)
-  // 参考视频：最多 5 个；标准版参考音频映射为 voices（最多 3 个，Flash 不支持）
-  const refVideoUrls = (referenceVideoUrls || []).filter((u) => typeof u === "string" && u.trim().length > 0).slice(0, 5)
-  const refAudioUrls = isFlash ? [] : (referenceAudioUrls || []).filter((u) => typeof u === "string" && u.trim().length > 0).slice(0, 3)
-
-  // Kling 要求：提供了素材就必须在 prompt 里用 @ 引用，否则报参数错误；缺引用时自动追加
-  const hasImageMention = /@image_\d+/i.test(enhancedPrompt)
-  const hasVideoMention = /@video_\d+/i.test(enhancedPrompt)
-  const mentionParts: string[] = []
-  if (imageUrls.length > 0 && !hasImageMention) {
-    mentionParts.push(imageUrls.map((_, i) => `@image_${i + 1}`).join(" "))
-  }
-  if (refVideoUrls.length > 0 && !hasVideoMention) {
-    mentionParts.push(refVideoUrls.map((_, i) => `@video_${i + 1}`).join(" "))
-  }
-  const voices = refAudioUrls.map((url, i) => ({ name: `Voice_${i + 1}`, audio_url: url }))
-  if (voices.length > 0 && !voices.some((v) => enhancedPrompt.includes(`@${v.name}`))) {
-    mentionParts.push(voices.map((v) => `@${v.name}`).join(" "))
-  }
-  if (mentionParts.length > 0) {
-    enhancedPrompt = `${enhancedPrompt} ${mentionParts.join(" ")}`
   }
 
   // 构建 Kie.ai Kling 请求体
@@ -1845,20 +1843,55 @@ async function generateWithKling(
     model: kieModel,
     input: {
       prompt: enhancedPrompt,
-      duration: durationParam,
-      resolution: "720p",
-      aspect_ratio: aspectRatioParam,
+      duration: effectiveDuration,
+      resolution: isPreview ? previewResolution : "720p",
     }
   }
-  if (imageUrls.length > 0) {
-    kieRequestBody.input.image_urls = imageUrls
-  }
-  if (refVideoUrls.length > 0) {
-    kieRequestBody.input.video_urls = refVideoUrls
-    kieRequestBody.input.keep_original_sound = false
-  }
-  if (voices.length > 0) {
-    kieRequestBody.input.voices = voices
+
+  if (isPreview) {
+    // Kling 4.5 Preview：first_frame_url 必填，additionalImageUrls[0] 作为 last_frame_url（可选）
+    kieRequestBody.input.first_frame_url = cleanImageUrl
+    if (cleanAdditional.length > 0) {
+      kieRequestBody.input.last_frame_url = cleanAdditional[0]
+    }
+  } else {
+    kieRequestBody.input.aspect_ratio = aspectRatioParam
+
+    // 参考素材：分镜首帧 + 尾帧图都作为 image_urls（Kling 4.0 / Flash 最多 10 张）
+    const imageUrls = [cleanImageUrl, ...cleanAdditional].filter((u) => u.length > 0).slice(0, 10)
+    // 参考视频：最多 5 个；标准版参考音频映射为 voices（最多 3 个，Flash 不支持）
+    const refVideoUrls = cleanRefVideos.slice(0, 5)
+    const refAudioUrls = isFlash ? [] : cleanRefAudios.slice(0, 3)
+
+    // Kling 要求：提供了素材就必须在 prompt 里用 @ 引用，否则报参数错误；缺引用时自动追加
+    const hasImageMention = /@image_\d+/i.test(enhancedPrompt)
+    const hasVideoMention = /@video_\d+/i.test(enhancedPrompt)
+    const mentionParts: string[] = []
+    if (imageUrls.length > 0 && !hasImageMention) {
+      mentionParts.push(imageUrls.map((_, i) => `@image_${i + 1}`).join(" "))
+    }
+    if (refVideoUrls.length > 0 && !hasVideoMention) {
+      mentionParts.push(refVideoUrls.map((_, i) => `@video_${i + 1}`).join(" "))
+    }
+    const voices = refAudioUrls.map((url, i) => ({ name: `Voice_${i + 1}`, audio_url: url }))
+    if (voices.length > 0 && !voices.some((v) => enhancedPrompt.includes(`@${v.name}`))) {
+      mentionParts.push(voices.map((v) => `@${v.name}`).join(" "))
+    }
+    if (mentionParts.length > 0) {
+      enhancedPrompt = `${enhancedPrompt} ${mentionParts.join(" ")}`
+    }
+    kieRequestBody.input.prompt = enhancedPrompt
+
+    if (imageUrls.length > 0) {
+      kieRequestBody.input.image_urls = imageUrls
+    }
+    if (refVideoUrls.length > 0) {
+      kieRequestBody.input.video_urls = refVideoUrls
+      kieRequestBody.input.keep_original_sound = false
+    }
+    if (voices.length > 0) {
+      kieRequestBody.input.voices = voices
+    }
   }
 
   // 配置 webhook（环境变量优先，支持前端覆盖）
@@ -1869,13 +1902,15 @@ async function generateWithKling(
 
   // Kling 使用 webhook 或轮询
   console.log(`[generate-story-video] [${modelLabel}] 创建视频任务:`, {
-    imageUrl: imageUrl.substring(0, 50) + '...',
-    imageCount: imageUrls.length,
-    videoCount: refVideoUrls.length,
-    voiceCount: voices.length,
+    imageUrl: cleanImageUrl.substring(0, 50) + '...',
+    lastFrameUrl: isPreview && cleanAdditional.length > 0 ? cleanAdditional[0].substring(0, 50) + '...' : undefined,
+    imageCount: isPreview ? (cleanImageUrl ? 1 : 0) + (cleanAdditional.length > 0 ? 1 : 0) : [cleanImageUrl, ...cleanAdditional].filter((u) => u.length > 0).slice(0, 10).length,
+    videoCount: isPreview ? 0 : cleanRefVideos.slice(0, 5).length,
+    voiceCount: isPreview ? 0 : (isFlash ? [] : cleanRefAudios.slice(0, 3)).length,
     promptLength: enhancedPrompt.length,
-    aspectRatio: aspectRatioParam,
-    duration: durationParam,
+    aspectRatio: isPreview ? undefined : aspectRatioParam,
+    resolution: isPreview ? previewResolution : '720p',
+    duration: effectiveDuration ?? 'auto (from prompt)',
     videoStyle,
     useWebhook: !!finalWebhookUrl
   })
@@ -1922,7 +1957,9 @@ async function generateWithKling(
 
   // 存储任务映射（用于 webhook 回调时扣除积分）
   if (userId) {
-    const pointsAmount = Math.round(durationParam * pointsPerSecond)
+    // 预览模型未指定 duration 时，文档按实际长度计费（无 prompt 时长描述则 30s）
+    const billableSeconds = effectiveDuration ?? 30
+    const pointsAmount = Math.round(billableSeconds * pointsPerSecond)
     try {
       await db.insert(aiGenerationTasks).values({
         id: uuidv4(),
@@ -2066,13 +2103,15 @@ export async function POST(request: NextRequest) {
         const seconds = getDurationSeconds(duration)
         const videoModel = s.videoModel || body.videoModel
         const videoStyle = s.videoStyle || body.videoStyle
-        const effectiveModel = ['seedance25', 'seedance25Flash', 'seedance2Fast', 'seedance2Mini', 'seedance2', 'kling3', 'kling4Flash', 'happyHorse', 'happyWan', 'happyWanPrime', 'wan30', 'wan30Prime', 'geminiOmni', 'minimaxH3'].includes(videoModel || '') ? videoModel : null
+        const effectiveModel = ['seedance25', 'seedance25Flash', 'seedance2Fast', 'seedance2Mini', 'seedance2', 'kling3', 'kling4Flash', 'kling45Preview', 'happyHorse', 'happyWan', 'happyWanPrime', 'wan30', 'wan30Prime', 'geminiOmni', 'minimaxH3'].includes(videoModel || '') ? videoModel : null
         const styleFallback = !effectiveModel
           ? (videoStyle === 'anime' ? 'seedance2Fast' : (videoStyle === 'ads' ? 'seedance2' : (videoStyle && videoStyle !== 'auto' ? 'seedance2Fast' : 'seedance2Fast')))
           : null
         const routeTo = effectiveModel || styleFallback || 'seedance2Fast'
-        const pps = routeTo === 'happyWanPrime' ? 4 : routeTo === 'happyWan' ? 3 : routeTo === 'seedance25Flash' ? 6 : routeTo === 'seedance25' ? 9 : routeTo === 'kling3' ? 4 : routeTo === 'kling4Flash' ? 3 : routeTo === 'seedance2Mini' ? 1.5 : routeTo === 'seedance2' ? 3 : routeTo === 'wan30' ? 3 : routeTo === 'wan30Prime' ? 4 : routeTo === 'happyHorse' ? 2 : routeTo === 'geminiOmni' ? 2 : routeTo === 'minimaxH3' ? 2.5 : 2
-        totalRequiredPoints += seconds * pps
+        const pps = routeTo === 'happyWanPrime' ? 4 : routeTo === 'happyWan' ? 3 : routeTo === 'seedance25Flash' ? 6 : routeTo === 'seedance25' ? 9 : routeTo === 'kling3' ? 4 : routeTo === 'kling4Flash' ? 3 : routeTo === 'kling45Preview' ? 5 : routeTo === 'seedance2Mini' ? 1.5 : routeTo === 'seedance2' ? 3 : routeTo === 'wan30' ? 3 : routeTo === 'wan30Prime' ? 4 : routeTo === 'happyHorse' ? 2 : routeTo === 'geminiOmni' ? 2 : routeTo === 'minimaxH3' ? 2.5 : 2
+        // 预览模型未指定 duration 时按文档默认 30s 计费
+        const billableSeconds = routeTo === 'kling45Preview' && (!duration || String(duration).toLowerCase() === 'auto') ? 30 : seconds
+        totalRequiredPoints += billableSeconds * pps
       }
 
       // 数据库积分字段为整数，先按 Math.round 累加到近似整数
@@ -2103,7 +2142,7 @@ export async function POST(request: NextRequest) {
         const duration = s.duration || '8s'
         const videoModel = s.videoModel || body.videoModel
         const videoStyle = s.videoStyle || body.videoStyle
-        const effectiveModel = ['seedance25', 'seedance25Flash', 'seedance2Fast', 'seedance2Mini', 'seedance2', 'kling3', 'kling4Flash', 'happyHorse', 'happyWan', 'happyWanPrime', 'wan30', 'wan30Prime', 'geminiOmni', 'minimaxH3'].includes(videoModel || '') ? videoModel : null
+        const effectiveModel = ['seedance25', 'seedance25Flash', 'seedance2Fast', 'seedance2Mini', 'seedance2', 'kling3', 'kling4Flash', 'kling45Preview', 'happyHorse', 'happyWan', 'happyWanPrime', 'wan30', 'wan30Prime', 'geminiOmni', 'minimaxH3'].includes(videoModel || '') ? videoModel : null
         const styleFallback = !effectiveModel
           ? (videoStyle === 'anime' ? 'seedance2Fast' : (videoStyle === 'ads' ? 'seedance2' : (videoStyle && videoStyle !== 'auto' ? 'seedance2Fast' : 'seedance2Fast')))
           : null
@@ -2117,6 +2156,7 @@ export async function POST(request: NextRequest) {
             'seedance2': 'Seedance 2.0',
             'kling3': 'Kling 4.0',
             'kling4Flash': 'Kling 4.0 Flash',
+            'kling45Preview': 'Kling 4.5 Preview',
             'happyWan': 'HappyWan',
             'happyWanPrime': 'HappyWan Prime',
             'wan30': 'Wan 3.0',
@@ -2139,11 +2179,15 @@ export async function POST(request: NextRequest) {
         const sceneVideoUrls = s.videoUrls || body.videoUrls
         const sceneAudioUrls = s.audioUrls || body.audioUrls
 
-        // 除以下例外，模型仍然需要 imageUrl；Kling 4.0 / Flash 例外：有参考视频/额外图片时可不传分镜图（Flash 不支持独立音频，音频不计入参考）；Gemini Omni 1.2 Flash 支持纯文本/图片/单视频，音频直接拦截
+        // 除以下例外，模型仍然需要 imageUrl；Kling 4.0 / Flash 例外：有参考视频/额外图片时可不传分镜图（Flash 不支持独立音频，音频不计入参考）；Kling 4.5 Preview 必须提供首帧；Gemini Omni 1.2 Flash 支持纯文本/图片/单视频，音频直接拦截
         const sceneHasHappyWanRef = (routeTo === 'happyWan' || routeTo === 'happyWanPrime') && ((sceneVideoUrls || []).length > 0 || (sceneAudioUrls || []).length > 0)
         const sceneHasKlingRef = (routeTo === 'kling3' || routeTo === 'kling4Flash') && ((sceneVideoUrls || []).length > 0 || (additionalImageUrls || []).length > 0 || (routeTo === 'kling3' && (sceneAudioUrls || []).length > 0))
         if (routeTo === 'kling4Flash' && (sceneAudioUrls || []).length > 0) {
           results.push({ sceneId, error: 'Kling 4.0 Flash 不支持独立音频参考' })
+          continue
+        }
+        if (routeTo === 'kling45Preview' && ((sceneVideoUrls || []).length > 0 || (sceneAudioUrls || []).length > 0)) {
+          results.push({ sceneId, error: 'Kling 4.5 Preview 不支持参考视频/音频' })
           continue
         }
         if (routeTo === 'geminiOmni' && (sceneAudioUrls || []).length > 0) {
@@ -2156,6 +2200,10 @@ export async function POST(request: NextRequest) {
         }
         if ((routeTo === 'kling3' || routeTo === 'kling4Flash') && !imageUrl.trim() && !sceneHasKlingRef) {
           results.push({ sceneId, error: 'Missing imageUrl' })
+          continue
+        }
+        if (routeTo === 'kling45Preview' && !imageUrl.trim()) {
+          results.push({ sceneId, error: 'Kling 4.5 Preview 需要提供首帧图片' })
           continue
         }
 
@@ -2205,14 +2253,16 @@ export async function POST(request: NextRequest) {
     const sceneIndex = body.sceneIndex
     const sceneId = body.sceneId
     const durationSeconds = getDurationSeconds(duration)
-    const effectiveModel = ['seedance25', 'seedance25Flash', 'seedance2Fast', 'seedance2Mini', 'seedance2', 'kling3', 'kling4Flash', 'happyHorse', 'happyWan', 'happyWanPrime', 'wan30', 'wan30Prime', 'geminiOmni', 'minimaxH3'].includes(videoModel || '') ? videoModel : null
+    const effectiveModel = ['seedance25', 'seedance25Flash', 'seedance2Fast', 'seedance2Mini', 'seedance2', 'kling3', 'kling4Flash', 'kling45Preview', 'happyHorse', 'happyWan', 'happyWanPrime', 'wan30', 'wan30Prime', 'geminiOmni', 'minimaxH3'].includes(videoModel || '') ? videoModel : null
     const styleFallback = !effectiveModel
       ? (videoStyle === 'anime' ? 'seedance2Fast' : (videoStyle === 'ads' ? 'seedance2' : (videoStyle && videoStyle !== 'auto' ? 'seedance2Fast' : 'seedance2Fast')))
       : null
     const routeTo = effectiveModel || styleFallback || 'seedance2Fast'
     // 计费：HappyWan 3积分/s，HappyWan Prime 4积分/s。其余模型规则见对应模型配置。
-    const pointsPerSecond = routeTo === 'happyWanPrime' ? 4 : routeTo === 'happyWan' ? 3 : routeTo === 'seedance25Flash' ? 6 : routeTo === 'seedance25' ? 9 : routeTo === 'kling3' ? 4 : routeTo === 'kling4Flash' ? 3 : routeTo === 'seedance2Mini' ? 1.5 : routeTo === 'seedance2' ? 3 : routeTo === 'wan30' ? 3 : routeTo === 'wan30Prime' ? 4 : routeTo === 'happyHorse' ? 2 : routeTo === 'geminiOmni' ? 2 : routeTo === 'minimaxH3' ? 2.5 : 2
-    const requiredPoints = Math.round(durationSeconds * pointsPerSecond)
+    const pointsPerSecond = routeTo === 'happyWanPrime' ? 4 : routeTo === 'happyWan' ? 3 : routeTo === 'seedance25Flash' ? 6 : routeTo === 'seedance25' ? 9 : routeTo === 'kling3' ? 4 : routeTo === 'kling4Flash' ? 3 : routeTo === 'kling45Preview' ? 5 : routeTo === 'seedance2Mini' ? 1.5 : routeTo === 'seedance2' ? 3 : routeTo === 'wan30' ? 3 : routeTo === 'wan30Prime' ? 4 : routeTo === 'happyHorse' ? 2 : routeTo === 'geminiOmni' ? 2 : routeTo === 'minimaxH3' ? 2.5 : 2
+    // 预览模型未指定 duration 时按文档默认 30s 计费
+    const billableSeconds = routeTo === 'kling45Preview' && (duration == null || String(duration).toLowerCase() === 'auto') ? 30 : durationSeconds
+    const requiredPoints = Math.round(billableSeconds * pointsPerSecond)
     const getModelName = (model: string) => {
       const names: Record<string, string> = {
         'seedance25': 'Seedance 2.5',
@@ -2222,6 +2272,7 @@ export async function POST(request: NextRequest) {
         'seedance2': 'Seedance 2.0',
         'kling3': 'Kling 4.0',
         'kling4Flash': 'Kling 4.0 Flash',
+        'kling45Preview': 'Kling 4.5 Preview',
         'happyWan': 'HappyWan',
         'happyWanPrime': 'HappyWan Prime',
         'wan30': 'Wan 3.0',
@@ -2248,13 +2299,16 @@ export async function POST(request: NextRequest) {
       versionGroupId
     })
 
-    // 需要 imageUrl（Seedance, Wan 都基于图片生成视频；Kling 4.0 / Flash 无素材时可纯文本生成，有分镜图时优先用图；Gemini Omni 1.2 Flash 支持纯文本/图片/单视频）
+    // 需要 imageUrl（Seedance, Wan 都基于图片生成视频；Kling 4.0 / Flash 无素材时可纯文本生成，有分镜图时优先用图；Kling 4.5 Preview 首帧必填；Gemini Omni 1.2 Flash 支持纯文本/图片/单视频）
     const hasKlingRef = (routeTo === 'kling3' || routeTo === 'kling4Flash') && ((videoUrls || []).length > 0 || (additionalImageUrls || []).length > 0 || (routeTo === 'kling3' && (audioUrls || []).length > 0))
-    if (routeTo !== 'kling3' && routeTo !== 'kling4Flash' && routeTo !== 'geminiOmni' && routeTo !== 'happyWan' && routeTo !== 'happyWanPrime' && (!imageUrl || !imageUrl.trim())) {
+    if (routeTo !== 'kling3' && routeTo !== 'kling4Flash' && routeTo !== 'kling45Preview' && routeTo !== 'geminiOmni' && routeTo !== 'happyWan' && routeTo !== 'happyWanPrime' && (!imageUrl || !imageUrl.trim())) {
       return NextResponse.json(
         { error: `${modelName} 模式需要提供 imageUrl` },
         { status: 400 }
       )
+    }
+    if (routeTo === 'kling45Preview' && ((videoUrls || []).length > 0 || (audioUrls || []).length > 0)) {
+      return NextResponse.json({ error: 'Kling 4.5 Preview 不支持参考视频/音频' }, { status: 400 })
     }
     if ((routeTo === 'happyWan' || routeTo === 'happyWanPrime') && !imageUrl?.trim() && !(videoUrls || []).length && !(audioUrls || []).length) {
     return NextResponse.json({ error: 'HappyWan 模式需要提供图片、视频或音频素材' }, { status: 400 })
@@ -2268,6 +2322,12 @@ export async function POST(request: NextRequest) {
     if ((routeTo === 'kling3' || routeTo === 'kling4Flash') && (!imageUrl || !imageUrl.trim()) && !hasKlingRef) {
       return NextResponse.json(
         { error: `${modelName} 模式需要提供 imageUrl 或参考视频${routeTo === 'kling3' ? '/音频' : ''}` },
+        { status: 400 }
+      )
+    }
+    if (routeTo === 'kling45Preview' && (!imageUrl || !imageUrl.trim())) {
+      return NextResponse.json(
+        { error: `${modelName} 模式需要提供首帧图片` },
         { status: 400 }
       )
     }

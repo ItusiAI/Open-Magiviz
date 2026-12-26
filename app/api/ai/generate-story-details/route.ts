@@ -197,6 +197,7 @@ export async function POST(request: NextRequest) {
     // videoModel === 'seedance2'       → Seedance 2.0    (3积分/s，4-15s 可变，audio on，720p)
     // videoModel === 'kling3'           → Kling 4.0        (4积分/s，3-30s 可变，支持图片/视频/音频参考)
     // videoModel === 'kling4Flash'     → Kling 4.0 Flash  (3积分/s，3-20s 可变，支持图片/视频参考，不支持独立音频)
+    // videoModel === 'kling45Preview'  → Kling 4.5 Preview (5积分/s，3-45s 可变，480p/1080p，仅首尾帧，音频随视频生成)
     // videoModel === 'happyWan'      → HappyWan (3积分/s，2-45s)
     // videoModel === 'happyWanPrime' → HappyWan Prime (4积分/s，2-45s)
     // videoModel === 'wan30'            → Wan 3.0          (3积分/s，2-30s 可变，audio on，默认 720p，支持首尾帧)
@@ -213,6 +214,7 @@ export async function POST(request: NextRequest) {
     const isSeedanceMiniStyle = effectiveModel === 'seedance2Mini'
     const isKlingStyle = effectiveModel === 'kling3' || effectiveModel === 'kling4Flash' || (!effectiveModel && body.videoStyle && body.videoStyle !== 'auto' && body.videoStyle !== 'anime' && body.videoStyle !== 'ads')
     const isKlingFlashStyle = effectiveModel === 'kling4Flash'
+    const isKling45PreviewStyle = effectiveModel === 'kling45Preview'
     const isWanStyle = effectiveModel === 'wan30' || effectiveModel === 'wan30Prime'
     const isHappyWanStyle = effectiveModel === 'happyWan' || effectiveModel === 'happyWanPrime'
     const isHappyHorseStyle = effectiveModel === 'happyHorse'
@@ -322,6 +324,19 @@ export async function POST(request: NextRequest) {
 - If user specifies 60s total: design 5-8 scenes with variable durations (e.g., 15s+12s+10s+8s+8s+7s = 60s).
 - Design enough scenes so the total duration approaches the target. Use varied scene lengths naturally to match narrative pacing.
 - IMPORTANT: First-last-frame mode IS supported for MiniMax H3. Use firstFramePrompt/lastFramePrompt to define the first and last frames.`
+      : isKling45PreviewStyle
+      ? `IMPORTANT - Duration rules for Kling 4.5 Preview:
+- Kling 4.5 Preview supports any integer duration from 3s to 45s per scene.
+- Use shorter durations (3-8s) for quick transitions or establishing shots.
+- Use medium durations (9-20s) for standard dialogue/action scenes.
+- Use longer durations (21-45s) for major scenes, emotional beats, or complex action sequences.
+- User duration options: 'auto' (15-30s), 15s, 30s, or 60s.
+- If duration is 'auto', design 2-4 scenes with variable durations (e.g., 15s+10s+5s = 30s).
+- If user specifies 15s total: design 1-2 scenes (e.g., 10s + 5s).
+- If user specifies 30s total: design 2-3 scenes with variable durations (e.g., 15s+10s+5s or 12s+10s+8s).
+- If user specifies 60s total: design 2-5 scenes with variable durations (e.g., 30s+15s+10s+5s = 60s).
+- Design enough scenes so the total duration approaches the target. Use varied scene lengths naturally to match narrative pacing.
+- IMPORTANT: This model GENERATES AUDIO together with the video (no switch to turn it off). Each sceneVideoPrompt MUST explicitly describe the sounds (dialogue, ambience, sound effects, music) and the dialogue text must be preserved exactly in the original language.`
       : isKlingFlashStyle
       ? `IMPORTANT - Duration rules for Kling 4.0 Flash:
 - Kling 4.0 Flash supports any integer duration from 3s to 20s per scene (NOT 30s; the standard Kling 4.0 supports 3-30s).
@@ -413,7 +428,7 @@ scenes: an array where each item is an object with keys:
   - "id": integer index starting at 1
   - "title": short title for the scene
   - "description": detailed scene description (what happens, camera moves, mood). If the scene contains dialogue, include the dialogue and specify who speaks it. PRESERVE the original dialogue text and language exactly. Include how this scene connects to the previous/next scene.
-  - "duration": suggested duration in seconds (integer, 3-15 for Kling, 3-20 for Kling 4.0 Flash, 3-30 for Kling 4.0, 4-15 for Seedance 2.0, 4-30 for Seedance 2.5 / Flash, 3-15 for Gemini Omni 1.2 Flash)
+  - "duration": suggested duration in seconds (integer, 3-15 for Kling, 3-20 for Kling 4.0 Flash, 3-30 for Kling 4.0, 3-45 for Kling 4.5 Preview, 4-15 for Seedance 2.0, 4-30 for Seedance 2.5 / Flash, 3-15 for Gemini Omni 1.2 Flash)
   - "aspectRatio": recommended aspect ratio string (e.g., "16:9")
   - "firstFramePrompt": CONCISE prompt for the FIRST frame image (~30-50 words). Describe the visual state at the START of the scene: subject positioning, camera angle, lighting, mood, composition. Example: "A lone astronaut stands on Mars surface, wide shot, golden hour lighting, dust particles floating, epic scale"
   - "lastFramePrompt": CONCISE prompt for the LAST frame image (~30-50 words). Describe the visual state at the END of the scene: subject's final position, camera movement conclusion, lighting changes, mood. Example: "Astronaut raises hand to the sky, looking at approaching spacecraft, dust settling, warm light illuminating face"
@@ -746,6 +761,17 @@ OUTPUT: Return ONLY valid JSON with no text before or after it.`
             duration: nearestWanDuration(rawDuration)
           }
         })
+      } else if (isKling45PreviewStyle) {
+        // Kling 4.5 Preview 风格：3-45s（支持最长 45s 视频）
+        const nearestKling45Duration = (seconds: number) => {
+          if (isNaN(seconds) || seconds < 3) return 3
+          if (seconds > 45) return 45
+          return Math.round(seconds)
+        }
+        return scenes.map((s: any) => ({
+          ...s,
+          duration: nearestKling45Duration(Number(s.duration)),
+        }))
       } else if (isKlingStyle && !isKlingFlashStyle) {
         // Kling 4.0 标准版风格：3-30s
         const nearestKlingDuration = (seconds: number) => {

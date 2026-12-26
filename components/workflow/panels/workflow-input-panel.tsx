@@ -391,6 +391,7 @@ export function WorkflowInputPanel({ placeholderText }: { placeholderText: strin
                     { key: 'seedance2', label: t(VIDEO_MODEL_MAP.seedance2 as any) },
                     { key: 'kling3', label: t(VIDEO_MODEL_MAP.kling3 as any) },
                     { key: 'kling4Flash', label: t(VIDEO_MODEL_MAP.kling4Flash as any) },
+                    { key: 'kling45Preview', label: t(VIDEO_MODEL_MAP.kling45Preview as any) },
                     { key: 'happyWan', label: t(VIDEO_MODEL_MAP.happyWan as any) },
                     { key: 'happyWanPrime', label: t(VIDEO_MODEL_MAP.happyWanPrime as any) },
                     { key: 'wan30', label: t(VIDEO_MODEL_MAP.wan30 as any) },

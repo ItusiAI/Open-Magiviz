@@ -55,6 +55,7 @@ export function ProjectDetail() {
     seedance2: "videoModelSeedance2",
     kling3: "videoModelKling3",
     kling4Flash: "videoModelKling4Flash",
+    kling45Preview: "videoModelKling45Preview",
     wan30: "videoModelWan30",
     wan30Prime: "videoModelWan30Prime",
     happyHorse: "videoModelHappyHorse",

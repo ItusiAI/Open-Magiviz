@@ -820,6 +820,7 @@ function WorkflowSession({
     }
 
     // 上传视频/音频时，强制只能使用 seedance2 / seedance2Fast / seedance2Mini / seedance25 / seedance25Flash / kling3 / kling4Flash / geminiOmni（视频；geminiOmni/kling4Flash 不支持音频，由校验层拦截）
+    // Kling 4.5 Preview 仅支持首/尾帧图片，不支持视频/音频参考
     const mediaItems = uploadingItems.filter(
       (it) => it.type === "video" || it.type === "audio",
     )
@@ -3931,10 +3932,11 @@ function WorkflowSession({
   const [linkInput, setLinkInput] = useState("")
 
   // 视频模型映射
-  const [videoModel, setVideoModel] = useState<string>("auto") // auto/geminiOmni/seedance25/seedance25Flash/seedance2Fast/seedance2Mini/seedance2/kling3/kling4Flash/happyHorse/happyWan/happyWanPrime/wan30/wan30Prime/minimaxH3
+  const [videoModel, setVideoModel] = useState<string>("auto") // auto/geminiOmni/seedance25/seedance25Flash/seedance2Fast/seedance2Mini/seedance2/kling3/kling4Flash/kling45Preview/happyHorse/happyWan/happyWanPrime/wan30/wan30Prime/minimaxH3
   const [generationMode, setGenerationMode] = useState<string>("auto") // auto/first-last-frame
 
   // 上传视频/音频时，强制只允许 seedance2 / seedance2Fast / seedance2Mini / seedance25 / seedance25Flash / kling3 / kling4Flash / geminiOmni（geminiOmni/kling4Flash 仅视频）；当前模型不兼容则自动切换
+  // Kling 4.5 Preview 仅支持首/尾帧图片，不支持媒体参考，同样需要自动切换
   const hasVideo = uploadingItems.some((it) => it.type === "video")
   const hasAudio = uploadingItems.some((it) => it.type === "audio")
   const hasMedia = hasVideo || hasAudio

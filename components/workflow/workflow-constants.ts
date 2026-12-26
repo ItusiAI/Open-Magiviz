@@ -14,6 +14,7 @@ export const VIDEO_MODEL_MAP: Record<string, string> = {
   seedance2: 'videoModelSeedance2',
   kling3: 'videoModelKling3',
   kling4Flash: 'videoModelKling4Flash',
+  kling45Preview: 'videoModelKling45Preview',
   happyWan: 'videoModelHappyWan',
   happyWanPrime: 'videoModelHappyWanPrime',
   wan30: 'videoModelWan30',
@@ -31,7 +32,7 @@ export const VIDEO_STYLE_MAP: Record<string, string> = {
   ads: 'videoStyleAdsEducation',
 }
 
-/** 允许搭配媒体（视频/音频）使用的模型（Gemini Omni 1.2 Flash 仅支持视频，不支持音频，由校验层拦截音频） */
+/** 允许搭配媒体（视频/音频）使用的模型（Gemini Omni 1.2 Flash 仅支持视频，不支持音频，由校验层拦截；Kling 4.5 Preview 仅支持首/尾帧图片，不支持媒体参考） */
 export const MEDIA_COMPATIBLE_MODELS = ['seedance2', 'seedance2Fast', 'seedance2Mini', 'seedance25', 'seedance25Flash', 'kling3', 'kling4Flash', 'geminiOmni', 'happyWan', 'happyWanPrime']
 
 /** 不支持首尾帧模式的模型（Gemini Omni 1.2 Flash 已支持首尾帧） */
